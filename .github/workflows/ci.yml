@@ -55,6 +55,10 @@ jobs:
         with:
           files: |
             package/crds/**
+          # A renamed CRD file (a changed group or plural) removes the old API. By
+          # default a rename is listed by its new path alone, which the gate reads as
+          # a new CRD, so list it as the old path deleted and the new one added.
+          output_renamed_files_as_deleted_and_added: "true"
 
       # Both checks below compare against the pull request's base commit, which
       # the shallow checkout does not contain, and fail if it cannot resolve it.

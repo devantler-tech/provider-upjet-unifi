@@ -157,6 +157,21 @@ assert_gate "stops when the tool is missing" 2 "crddiff is not an executable fil
 assert_gate "stops on a CRD in neither the tree nor the base" 2 "is in neither the working tree nor the base revision" \
 	"${CRDDIFF}" base crds/missing.yaml
 
+# The gate sees only the paths CI passes it. changed-files lists a renamed CRD by
+# its new path alone, which the gate passes as new, so the old API's removal goes
+# unreported unless the step lists a rename as a deletion and an addition.
+# shellcheck disable=SC2016 # Ruby program, not shell.
+if ruby -r yaml -e '
+  steps = YAML.safe_load(File.read(ARGV.fetch(0))).fetch("jobs").values.flat_map { |job| job.fetch("steps", []) }
+  step = steps.find { |s| s["id"] == "modified-crds" } or raise "no modified-crds step"
+  exit(step.dig("with", "output_renamed_files_as_deleted_and_added").to_s == "true")
+' "${script_dir}/../.github/workflows/ci.yml"; then
+	echo "ok   CI lists a renamed CRD as its old path deleted"
+else
+	echo "FAIL CI lists a renamed CRD as its old path deleted: set output_renamed_files_as_deleted_and_added on the modified-crds step"
+	failures=$((failures + 1))
+fi
+
 if [[ "${failures}" -ne 0 ]]; then
 	echo "${failures} test(s) failed"
 	exit 1
