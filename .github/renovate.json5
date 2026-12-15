@@ -61,16 +61,6 @@
       "extractVersionTemplate": "^v(?<version>.*)$"
     },
     {
-      // We want a PR to bump up CLI versions used through make variables in
-      // the Makefile, taking it from the official Github repository releases.
-      "customType": "regex",
-      "description": "Bump up CLI version in the Makefile",
-      "managerFilePatterns": ["/^Makefile$/"],
-      "matchStrings": ["UP_VERSION \\??= (?<currentValue>.*?)\\n"],
-      "datasourceTemplate": "github-releases",
-      "depNameTemplate": "upbound/up"
-    },
-    {
       // We want a PR to bump uptest versions used through make variables in
       // the Makefile, taking it from the official Github repository releases.
       "customType": "regex",
