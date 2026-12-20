@@ -1,3 +1,4 @@
+// Package v1alpha1 registers the namespaced UniFi API groups.
 package v1alpha1
 
 import (

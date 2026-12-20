@@ -1,64 +1,35 @@
+// Package providerconfig reconciles namespaced provider configuration and shared cluster configuration.
 package providerconfig
 
 import (
-	"github.com/crossplane/crossplane-runtime/v2/pkg/event"
-	"github.com/crossplane/crossplane-runtime/v2/pkg/reconciler/providerconfig"
 	"github.com/crossplane/crossplane-runtime/v2/pkg/resource"
 	"github.com/crossplane/upjet/v2/pkg/controller"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/devantler-tech/provider-upjet-unifi/apis/namespaced/v1beta1"
+	"github.com/devantler-tech/provider-upjet-unifi/internal/controller/providerconfig"
 )
 
 // Setup adds a controller that reconciles ProviderConfigs and ClusterProviderConfigs
 // by accounting for their current usage.
 func Setup(mgr ctrl.Manager, o controller.Options) error {
-	if err := setupCluster(mgr, o); err != nil {
+	if err := setup(mgr, o, &v1beta1.ClusterProviderConfig{}, v1beta1.ClusterProviderConfigGroupVersionKind); err != nil {
 		return err
 	}
-	return setupNamespaced(mgr, o)
+
+	return setup(mgr, o, &v1beta1.ProviderConfig{}, v1beta1.ProviderConfigGroupVersionKind)
 }
 
-// setupCluster adds a controller that reconciles ClusterProviderConfigs by accounting for
-// their current usage.
-func setupCluster(mgr ctrl.Manager, o controller.Options) error {
-	name := providerconfig.ControllerName(v1beta1.ClusterProviderConfigGroupKind)
-
-	of := resource.ProviderConfigKinds{
-		Config:    v1beta1.ClusterProviderConfigGroupVersionKind,
+func setup(mgr ctrl.Manager, o controller.Options, config client.Object, configKind schema.GroupVersionKind) error {
+	kinds := resource.ProviderConfigKinds{
+		Config:    configKind,
 		Usage:     v1beta1.ProviderConfigUsageGroupVersionKind,
 		UsageList: v1beta1.ProviderConfigUsageListGroupVersionKind,
 	}
 
-	return ctrl.NewControllerManagedBy(mgr).
-		Named(name).
-		WithOptions(o.ForControllerRuntime()).
-		For(&v1beta1.ClusterProviderConfig{}).
-		Watches(&v1beta1.ProviderConfigUsage{}, &resource.EnqueueRequestForProviderConfig{}).
-		Complete(providerconfig.NewReconciler(mgr, of,
-			providerconfig.WithLogger(o.Logger.WithValues("controller", name)),
-			providerconfig.WithRecorder(event.NewAPIRecorder(mgr.GetEventRecorderFor(name))))) //nolint:staticcheck // suppress until crossplane-runtime offers the new recorder api
-}
-
-// setupNamespaced adds a controller that reconciles ProviderConfigs by accounting for
-// their current usage.
-func setupNamespaced(mgr ctrl.Manager, o controller.Options) error {
-	name := providerconfig.ControllerName(v1beta1.ProviderConfigGroupKind)
-
-	of := resource.ProviderConfigKinds{
-		Config:    v1beta1.ProviderConfigGroupVersionKind,
-		Usage:     v1beta1.ProviderConfigUsageGroupVersionKind,
-		UsageList: v1beta1.ProviderConfigUsageListGroupVersionKind,
-	}
-
-	return ctrl.NewControllerManagedBy(mgr).
-		Named(name).
-		WithOptions(o.ForControllerRuntime()).
-		For(&v1beta1.ProviderConfig{}).
-		Watches(&v1beta1.ProviderConfigUsage{}, &resource.EnqueueRequestForProviderConfig{}).
-		Complete(providerconfig.NewReconciler(mgr, of,
-			providerconfig.WithLogger(o.Logger.WithValues("controller", name)),
-			providerconfig.WithRecorder(event.NewAPIRecorder(mgr.GetEventRecorderFor(name))))) //nolint:staticcheck // suppress until crossplane-runtime offers the new recorder api
+	return providerconfig.Setup(mgr, o, kinds, config, &v1beta1.ProviderConfigUsage{})
 }
 
 // SetupGated adds a controller that reconciles ProviderConfigs and ClusterProviderConfigs
