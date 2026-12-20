@@ -71,16 +71,20 @@ func TestWriteOnlyAttributesKeepTheirFirstSentence(t *testing.T) {
 		if note := "need engine version " + writeOnlyMinimumEngine + " or later."; !strings.Contains(attribute.Description, note) {
 			t.Errorf("%s.%s: description lost the version note %q: %q", path, name, note, attribute.Description)
 		}
-		field := apiFieldName(base, siblings[base])
-		if !strings.HasSuffix(attribute.Description, "Set `"+field+"` instead.") {
-			t.Errorf("%s.%s: description does not name %q as the field to set: %q", path, name, field, attribute.Description)
-		}
+		assertDescriptionNamesField(t, path, name, attribute.Description, apiFieldName(base, siblings[base]))
 		if strings.Contains(siblings[base].Description, "`"+name+"`") {
 			t.Errorf("%s.%s: description still points users at %q, which fails validation: %q", path, base, name, siblings[base].Description)
 		}
 	})
 	if found == 0 {
 		t.Fatal("found no write-only attributes; the <name>_wo convention or the schema changed, so this test checks nothing")
+	}
+}
+
+func assertDescriptionNamesField(t *testing.T, path, name, description, field string) {
+	t.Helper()
+	if !strings.HasSuffix(description, "Set `"+field+"` instead.") {
+		t.Errorf("%s.%s: description does not name %q as the field to set: %q", path, name, field, description)
 	}
 }
 
@@ -199,10 +203,7 @@ func TestWriteOnlyVersionCountersSayTheyHaveNoEffect(t *testing.T) {
 		if !strings.Contains(attribute.Description, "has no effect") {
 			t.Errorf("%s.%s: description does not say the counter has no effect: %q", path, name, attribute.Description)
 		}
-		field := apiFieldName(base, siblings[base])
-		if !strings.HasSuffix(attribute.Description, "Set `"+field+"` instead.") {
-			t.Errorf("%s.%s: description does not name %q as the field to set: %q", path, name, field, attribute.Description)
-		}
+		assertDescriptionNamesField(t, path, name, attribute.Description, apiFieldName(base, siblings[base]))
 	})
 	if found == 0 {
 		t.Fatal("found no write-only version counters; the <name>_wo_version convention or the schema changed, so this test checks nothing")

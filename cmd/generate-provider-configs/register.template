@@ -1,0 +1,53 @@
+{{- define "metadata" -}}
+	{{.}}Kind = reflect.TypeOf({{.}}{}).Name()
+	{{.}}GroupKind = schema.GroupKind{Group: Group, Kind: {{.}}Kind}.String()
+	{{.}}KindAPIVersion = {{.}}Kind + "." + SchemeGroupVersion.String()
+	{{.}}GroupVersionKind = SchemeGroupVersion.WithKind({{.}}Kind)
+{{- end -}}
+package v1beta1
+
+import (
+	"reflect"
+
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"sigs.k8s.io/controller-runtime/pkg/scheme"
+)
+
+// Package type metadata.
+const (
+	Group   = "{{.Group}}"
+	Version = "v1beta1"
+)
+
+var (
+	// SchemeGroupVersion is group version used to register these objects
+	SchemeGroupVersion = schema.GroupVersion{Group: Group, Version: Version}
+
+	// SchemeBuilder is used to add go types to the GroupVersionKind scheme
+	SchemeBuilder = &scheme.Builder{GroupVersion: SchemeGroupVersion}
+)
+
+// ProviderConfig type metadata.
+var (
+	{{template "metadata" "ProviderConfig"}}
+)
+{{if .ClusterConfig}}
+// ClusterProviderConfig type metadata.
+var (
+	{{template "metadata" "ClusterProviderConfig"}}
+)
+{{end}}
+// ProviderConfigUsage type metadata.
+var (
+	{{template "metadata" "ProviderConfigUsage"}}
+
+	{{template "metadata" "ProviderConfigUsageList"}}
+)
+
+func init() {
+	SchemeBuilder.Register(&ProviderConfig{}, &ProviderConfigList{})
+	{{- if .ClusterConfig}}
+	SchemeBuilder.Register(&ClusterProviderConfig{}, &ClusterProviderConfigList{})
+	{{- end}}
+	SchemeBuilder.Register(&ProviderConfigUsage{}, &ProviderConfigUsageList{})
+}
