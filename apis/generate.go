@@ -31,6 +31,7 @@
 // Kubernetes libraries than the ones Upjet and the provider build with.
 //go:generate go run github.com/crossplane/crossplane-tools/cmd/angryjet@v0.0.0-20260719180100-659f1dc036c5 generate-methodsets --header-file=../hack/boilerplate.go.txt ./...
 
+// Package apis defines the generation steps for UniFi API packages and manifests.
 package apis
 
 import (
