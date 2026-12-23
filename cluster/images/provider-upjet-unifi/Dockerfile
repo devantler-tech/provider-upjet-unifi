@@ -1,3 +1,22 @@
+# Collect the notices of the modules inside Terraform and the native provider. The final stage
+# verifies the same archives, so an altered download still fails the build.
+FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS notices
+ARG TARGETOS
+ARG TARGETARCH
+ARG TERRAFORM_VERSION
+ARG TERRAFORM_PROVIDER_VERSION
+ARG TERRAFORM_PROVIDER_DOWNLOAD_NAME
+ARG TERRAFORM_NATIVE_PROVIDER_BINARY
+ARG TERRAFORM_PROVIDER_DOWNLOAD_URL_PREFIX
+WORKDIR /notices
+# hadolint ignore=DL3020
+ADD https://releases.hashicorp.com/terraform/${TERRAFORM_VERSION}/terraform_${TERRAFORM_VERSION}_${TARGETOS}_${TARGETARCH}.zip terraform.zip
+# hadolint ignore=DL3020
+ADD ${TERRAFORM_PROVIDER_DOWNLOAD_URL_PREFIX}/${TERRAFORM_PROVIDER_DOWNLOAD_NAME}_${TERRAFORM_PROVIDER_VERSION}_${TARGETOS}_${TARGETARCH}.zip provider.zip
+COPY bundled-notices.sh .
+RUN unzip -q terraform.zip terraform && unzip -q provider.zip "${TERRAFORM_NATIVE_PROVIDER_BINARY}" && \
+  ./bundled-notices.sh /licenses terraform "${TERRAFORM_NATIVE_PROVIDER_BINARY}"
+
 FROM alpine:3.23.4
 RUN apk --no-cache add ca-certificates bash
 
@@ -71,6 +90,7 @@ RUN set -eu; \
 ADD https://raw.githubusercontent.com/hashicorp/terraform/v${TERRAFORM_VERSION}/LICENSE /licenses/github.com/hashicorp/terraform/LICENSE
 # hadolint ignore=DL3020
 ADD https://raw.githubusercontent.com/${TERRAFORM_PROVIDER_REPO_PATH}/v${TERRAFORM_PROVIDER_VERSION}/LICENSE /licenses/github.com/${TERRAFORM_PROVIDER_REPO_PATH}/LICENSE
+COPY --from=notices /licenses /licenses
 COPY licenses /licenses
 RUN chmod -R a+rX /licenses && \
   echo "https://github.com/hashicorp/terraform/tree/v${TERRAFORM_VERSION}" > /licenses/github.com/hashicorp/terraform/SOURCE && \
