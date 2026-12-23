@@ -3,6 +3,20 @@ apiVersion: meta.pkg.crossplane.io/v1
 kind: Provider
 metadata:
   name: provider-upjet-unifi
+  annotations:
+    meta.crossplane.io/maintainer: Devantler Tech <https://devantler.tech>
+    meta.crossplane.io/source: https://github.com/devantler-tech/provider-upjet-unifi
+    meta.crossplane.io/license: Apache-2.0
+    meta.crossplane.io/description: Manage Ubiquiti UniFi networks, Wi-Fi, firewall, VPN, DNS and devices as Kubernetes resources.
+    meta.crossplane.io/readme: |
+      A Crossplane provider for Ubiquiti UniFi controllers, generated with Upjet
+      from the community ubiquiti-community/terraform-provider-unifi. It manages
+      networks, Wi-Fi, firewall policies, VPN, routes, ports, DNS, RADIUS and
+      devices.
+
+      It reads the controller address and credentials from a Kubernetes Secret.
+      Installation and examples:
+      https://github.com/devantler-tech/provider-upjet-unifi#readme
 spec:
   capabilities:
     - SafeStart
