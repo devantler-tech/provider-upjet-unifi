@@ -1,5 +1,6 @@
 #!/bin/sh
 # Collect the license notices of every Go module inside the given programs.
+# Each module version gets its own directory, because its notice can differ between versions.
 # Fails when a module has no license, so an image never ships without its notices.
 #
 # Usage: bundled-notices.sh <output directory> <program>...
@@ -25,7 +26,7 @@ xargs go mod download <"$modules"
 
 while IFS= read -r module; do
 	dir="$(go list -m -f '{{.Dir}}' "$module")"
-	target="$out/${module%@*}"
+	target="$out/$module"
 	mkdir -p "$target"
 	(
 		cd "$dir"
