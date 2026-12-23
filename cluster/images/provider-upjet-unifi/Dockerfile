@@ -14,6 +14,7 @@ ENV USER_ID=65532
 ARG TERRAFORM_VERSION
 ARG TERRAFORM_PROVIDER_SOURCE
 ARG TERRAFORM_PROVIDER_VERSION
+ARG TERRAFORM_PROVIDER_REPO_PATH
 ARG TERRAFORM_PROVIDER_DOWNLOAD_NAME
 ARG TERRAFORM_NATIVE_PROVIDER_BINARY
 ARG TERRAFORM_PROVIDER_DOWNLOAD_URL_PREFIX
@@ -64,6 +65,16 @@ RUN set -eu; \
   rm "${prov_zip}"; \
   chown -R "${USER_ID}:${USER_ID}" /terraform
 # End of - Setup Terraform environment
+
+# Terraform and the native provider are MPL-2.0: ship their license and say where the source is.
+# hadolint ignore=DL3020
+ADD https://raw.githubusercontent.com/hashicorp/terraform/v${TERRAFORM_VERSION}/LICENSE /licenses/github.com/hashicorp/terraform/LICENSE
+# hadolint ignore=DL3020
+ADD https://raw.githubusercontent.com/${TERRAFORM_PROVIDER_REPO_PATH}/v${TERRAFORM_PROVIDER_VERSION}/LICENSE /licenses/github.com/${TERRAFORM_PROVIDER_REPO_PATH}/LICENSE
+COPY licenses /licenses
+RUN chmod -R a+rX /licenses && \
+  echo "https://github.com/hashicorp/terraform/tree/v${TERRAFORM_VERSION}" > /licenses/github.com/hashicorp/terraform/SOURCE && \
+  echo "https://github.com/${TERRAFORM_PROVIDER_REPO_PATH}/tree/v${TERRAFORM_PROVIDER_VERSION}" > "/licenses/github.com/${TERRAFORM_PROVIDER_REPO_PATH}/SOURCE"
 
 # Provider controller needs these environment variable at runtime
 ENV TERRAFORM_VERSION=${TERRAFORM_VERSION}
