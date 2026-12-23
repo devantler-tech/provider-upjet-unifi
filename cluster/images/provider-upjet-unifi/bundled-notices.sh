@@ -11,40 +11,40 @@ mkdir -p "$out"
 
 modules="$(mktemp)"
 for program in "$@"; do
-  info="$(go version -m "$program")"
-  found="$(printf '%s\n' "$info" | awk '$1 == "dep" || $1 == "=>" {print $2 "@" $3}')"
-  if [ -z "$found" ]; then
-    echo "cannot read the modules in $program" >&2
-    exit 1
-  fi
-  printf '%s\n' "$found" >>"$modules"
+	info="$(go version -m "$program")"
+	found="$(printf '%s\n' "$info" | awk '$1 == "dep" || $1 == "=>" {print $2 "@" $3}')"
+	if [ -z "$found" ]; then
+		echo "cannot read the modules in $program" >&2
+		exit 1
+	fi
+	printf '%s\n' "$found" >>"$modules"
 done
 sort -u -o "$modules" "$modules"
 
 xargs go mod download <"$modules"
 
 while IFS= read -r module; do
-  dir="$(go list -m -f '{{.Dir}}' "$module")"
-  target="$out/${module%@*}"
-  mkdir -p "$target"
-  (
-    cd "$dir"
-    find . -type f ! -name '*.go' ! -path '*/testdata/*' \
-      \( -iname 'LICENSE*' -o -iname 'LICENCE*' -o -iname 'NOTICE*' -o -iname 'COPYING*' -o -iname 'COPYRIGHT*' \) |
-      while IFS= read -r file; do
-        mkdir -p "$target/$(dirname "$file")"
-        cp "$file" "$target/$file"
-      done
-    # Some modules state their license only in the README.
-    if [ -z "$(find . -maxdepth 1 -type f \( -iname 'LICENSE*' -o -iname 'LICENCE*' -o -iname 'COPYING*' \))" ]; then
-      grep -qiE '^#+ *(license|licence)' README.md 2>/dev/null || {
-        echo "no license found for $module" >&2
-        exit 1
-      }
-      cp README.md "$target/README.md"
-    fi
-  )
-  echo "https://pkg.go.dev/$module" >>"$out/BUNDLED-SOURCES"
+	dir="$(go list -m -f '{{.Dir}}' "$module")"
+	target="$out/${module%@*}"
+	mkdir -p "$target"
+	(
+		cd "$dir"
+		find . -type f ! -name '*.go' ! -path '*/testdata/*' \
+			\( -iname 'LICENSE*' -o -iname 'LICENCE*' -o -iname 'NOTICE*' -o -iname 'COPYING*' -o -iname 'COPYRIGHT*' \) |
+			while IFS= read -r file; do
+				mkdir -p "$target/$(dirname "$file")"
+				cp "$file" "$target/$file"
+			done
+		# Some modules state their license only in the README.
+		if [ -z "$(find . -maxdepth 1 -type f \( -iname 'LICENSE*' -o -iname 'LICENCE*' -o -iname 'COPYING*' \))" ]; then
+			grep -qiE '^#+ *(license|licence)' README.md 2>/dev/null || {
+				echo "no license found for $module" >&2
+				exit 1
+			}
+			cp README.md "$target/README.md"
+		fi
+	)
+	echo "https://pkg.go.dev/$module" >>"$out/BUNDLED-SOURCES"
 done <"$modules"
 
 echo "collected notices for $(wc -l <"$modules") modules"
