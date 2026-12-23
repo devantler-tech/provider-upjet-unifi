@@ -17,6 +17,7 @@
     ".git/**"
   ],
   "words": [
+    "GOARCH",
     "GOROOT",
     "accountv",
     "aeuo",

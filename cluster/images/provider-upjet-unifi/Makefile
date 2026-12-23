@@ -30,7 +30,7 @@ img.build.shared:
 	@cd $(ROOT_DIR) && GOOS=linux CGO_ENABLED=0 $(IMAGE_TEMP_DIR)/tools/go-licenses save ./cmd/provider \
 		--ignore github.com/devantler-tech --save_path $(IMAGE_TEMP_DIR)/licenses || $(FAIL)
 	@# The tool also copies the full source of MPL-2.0 modules (40 MB). Name their exact versions instead.
-	@find $(IMAGE_TEMP_DIR)/licenses -type f ! -iname "LICEN*" ! -iname "NOTICE*" ! -iname "COPY*" -delete || $(FAIL)
+	@find $(IMAGE_TEMP_DIR)/licenses -type f ! -iname "LICENSE*" ! -iname "LICENCE*" ! -iname "NOTICE*" ! -iname "COPY*" -delete || $(FAIL)
 	@cd $(ROOT_DIR) && go list -deps -f "{{with .Module}}{{if .Version}}https://pkg.go.dev/{{.Path}}@{{.Version}}{{end}}{{end}}" \
 		./cmd/provider | sort -u > $(IMAGE_TEMP_DIR)/licenses/SOURCES || $(FAIL)
 	@cp $(ROOT_DIR)/LICENSE $(IMAGE_TEMP_DIR)/licenses/LICENSE || $(FAIL)
