@@ -17,6 +17,9 @@
     ".git/**"
   ],
   "words": [
+    "LICENCE",
+    "GOARCH",
+    "GOROOT",
     "accountv",
     "aeuo",
     "alecthomas",
