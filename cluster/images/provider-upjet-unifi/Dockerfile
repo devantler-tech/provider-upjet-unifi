@@ -31,7 +31,7 @@ RUN set -eu; \
   unzip -q provider.zip "${TERRAFORM_NATIVE_PROVIDER_BINARY}"; \
   ./bundled-notices.sh /licenses terraform "${TERRAFORM_NATIVE_PROVIDER_BINARY}"
 
-FROM alpine:3.23.4
+FROM alpine:3.25.1
 RUN apk --no-cache add ca-certificates bash
 
 ARG TARGETOS
