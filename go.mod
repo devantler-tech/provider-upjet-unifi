@@ -1,6 +1,6 @@
 module github.com/devantler-tech/provider-upjet-unifi
 
-go 1.26.12
+go 1.27.5
 
 tool golang.org/x/tools/cmd/goimports
 
