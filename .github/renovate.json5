@@ -106,9 +106,26 @@
       "depNameTemplate": "crossplane/cli"
     }
   ],
+  // The install example names a release of this provider. Follow our own releases,
+  // so the documented install command always installs a version that exists.
+  // The recommended preset ignores every examples folder, so clear that list here.
+  "crossplane": {
+    "managerFilePatterns": ["/^examples/install\\.yaml$/"],
+    "ignorePaths": []
+  },
   // PackageRules disabled below should be enabled in case of vulnerabilities
   "vulnerabilityAlerts": {"enabled": true},
   "packageRules": [
+    {
+      // Our own package has no release date on ghcr.io, so the seven-day wait would
+      // hold its updates forever. Once a week is enough for the install example.
+      "matchManagers": ["crossplane"],
+      "matchDatasources": ["docker"],
+      "matchPackageNames": ["ghcr.io/devantler-tech/provider-upjet-unifi"],
+      "minimumReleaseAge": "0 days",
+      "schedule": ["* 0-5 * * 1"],
+      "automerge": false
+    },
     {
       // We need to ignore k8s.io/client-go older versions as they switched to
       // semantic version and old tags are still available in the repo.
