@@ -12,6 +12,11 @@
 #     resolved, or a tool that cannot be run stops it, instead of passing.
 # A CRD the base does not have yet is new, so there is nothing for it to break.
 #
+# Managed resources are compared with crddiff's upjet extensions, which read the
+# required-field rules upjet writes for spec.forProvider. crddiff refuses a CRD
+# without that field in this mode, so the provider configuration CRDs, which have
+# none, are compared without it. Every other schema check still applies to them.
+#
 # CRDDIFF_ACCEPT_BREAKING=true accepts the breaking changes found, after
 # printing them, for a change that intends them. It never accepts a check that
 # could not run: only a report in crddiff's own format counts as a breaking
@@ -71,7 +76,13 @@ for crd in "$@"; do
 
 	git cat-file -p "${base_commit}:${crd}" >"${work_dir}/base.yaml"
 	echo "Checking ${crd} for breaking API changes..."
-	if output="$("${crddiff}" revision --enable-upjet-extensions "${work_dir}/base.yaml" "${crd}" 2>&1)"; then
+	# One mention of forProvider on either side is enough to keep the extensions,
+	# so a managed resource that loses the field stops the check.
+	mode=(revision)
+	if grep -q 'forProvider' "${work_dir}/base.yaml" "${crd}"; then
+		mode+=(--enable-upjet-extensions)
+	fi
+	if output="$("${crddiff}" "${mode[@]}" "${work_dir}/base.yaml" "${crd}" 2>&1)"; then
 		continue
 	fi
 	# crddiff reports breaking changes per CRD version, each under a

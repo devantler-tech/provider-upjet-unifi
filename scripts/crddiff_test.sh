@@ -25,6 +25,7 @@ git -C "${repo}" init --quiet
 mkdir -p "${repo}/crds"
 cp "${testdata}/base.yaml" "${repo}/crds/records.yaml"
 cp "${testdata}/base.yaml" "${repo}/crds/removed.yaml"
+cp "${testdata}/providerconfig.yaml" "${repo}/crds/providerconfigs.yaml"
 git -C "${repo}" add crds
 git -C "${repo}" -c user.name=test -c user.email=test@example.invalid -c commit.gpgsign=false \
 	commit --quiet -m base
@@ -47,6 +48,20 @@ if grep -q 'ttl:' "${breaking}" || ! grep -q 'weight:' "${additive}"; then
 	echo "FAIL: could not derive the revision fixtures from ${testdata}/base.yaml"
 	exit 1
 fi
+
+# The same two revisions of the provider configuration CRD, which has no
+# spec.forProvider: one changes an annotation, the other drops `source`.
+annotated="${repo}/annotated.yaml"
+sed 's/version: v0.20.1/version: v0.21.0/' "${testdata}/providerconfig.yaml" >"${annotated}"
+breaking_config="${repo}/breaking-config.yaml"
+awk '/^ +source:$/ {skip=3} skip>0 {skip--; next} {print}' "${testdata}/providerconfig.yaml" >"${breaking_config}"
+if cmp -s "${testdata}/providerconfig.yaml" "${annotated}" || grep -q 'source:' "${breaking_config}"; then
+	echo "FAIL: could not derive the revision fixtures from ${testdata}/providerconfig.yaml"
+	exit 1
+fi
+# A managed resource whose spec lost forProvider altogether.
+no_for_provider="${repo}/no-for-provider.yaml"
+sed 's/forProvider/settings/' "${testdata}/base.yaml" >"${no_for_provider}"
 
 # A stand-in for a crddiff that cannot run, such as a pin that no longer resolves.
 broken_tool="${repo}/broken-crddiff"
@@ -96,6 +111,21 @@ assert_gate "passes an added optional field" 0 "No breaking CRD schema changes."
 reset_tree
 cp "${breaking}" "${repo}/crds/records.yaml"
 assert_gate "fails a removed field and names it" 1 "ttl" \
+	"${CRDDIFF}" base crds/records.yaml
+
+reset_tree
+cp "${annotated}" "${repo}/crds/providerconfigs.yaml"
+assert_gate "passes a provider configuration CRD whose schema did not change" 0 "No breaking CRD schema changes." \
+	"${CRDDIFF}" base crds/providerconfigs.yaml
+
+reset_tree
+cp "${breaking_config}" "${repo}/crds/providerconfigs.yaml"
+assert_gate "fails a field removed from a provider configuration CRD" 1 "Deleted property: source" \
+	"${CRDDIFF}" base crds/providerconfigs.yaml
+
+reset_tree
+cp "${no_for_provider}" "${repo}/crds/records.yaml"
+assert_gate "stops when a managed resource loses spec.forProvider" 2 "crddiff could not compare crds/records.yaml" \
 	"${CRDDIFF}" base crds/records.yaml
 
 reset_tree
