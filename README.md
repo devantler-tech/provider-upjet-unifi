@@ -1,93 +1,98 @@
-# provider-upjet-unifi
+# provider-unifi
 
-`provider-upjet-unifi` lets you manage a **Ubiquiti UniFi** network (networks, Wi-Fi, firewall, VPN,
-DNS and more) as Kubernetes resources. It is for people who already run
+`provider-unifi` lets you manage parts of a **Ubiquiti UniFi** network as Kubernetes resources: local
+DNS records, traffic routes and WireGuard VPN clients. It is for people who already run
 [Crossplane](https://crossplane.io/), a Kubernetes add-on that keeps external systems in line with
-resources you declare, and who want their UniFi controller configured from Git instead of by hand.
+resources you declare, and who want their UniFi console configured from Git instead of by hand.
 
-It is a Crossplane *provider*: the plug-in that teaches Crossplane one external system. The resource
-types are generated with [Upjet](https://github.com/crossplane/upjet) from the community
-[`ubiquiti-community/terraform-provider-unifi`](https://github.com/ubiquiti-community/terraform-provider-unifi)
-Terraform provider.
+This makes the console answer `nas.example.com` with a local address:
+
+```yaml
+apiVersion: unifi.m.crossplane.io/v1alpha1
+kind: DNSRecord
+metadata:
+  name: nas
+  namespace: unifi-admin
+spec:
+  forProvider:
+    name: nas.example.com
+    type: A
+    value: 192.0.2.10
+```
+
+The cluster needs no network path to the console. By default the provider goes through the UniFi
+cloud, so nothing at home or in the office has to be opened to the internet.
 
 ## Install
 
-You need a Kubernetes cluster with Crossplane installed. Apply
-[`examples/install.yaml`](examples/install.yaml):
+You need a Kubernetes cluster with Crossplane v2, and a console that runs UniFi OS 5.0.3 or newer.
+Apply [`examples/install.yaml`](examples/install.yaml):
 
 ```sh
-kubectl apply -f https://raw.githubusercontent.com/devantler-tech/provider-upjet-unifi/main/examples/install.yaml
-kubectl get providers.pkg.crossplane.io provider-upjet-unifi
+kubectl apply -f https://raw.githubusercontent.com/devantler-tech/provider-unifi/main/examples/install.yaml
+kubectl get providers.pkg.crossplane.io provider-unifi
 ```
 
 The provider is ready when the second command shows `INSTALLED` and `HEALTHY` as `True`. Installing
-it only adds resource types to the cluster; nothing reaches a UniFi controller until you configure
-credentials and create a resource.
-
-The example pins one released version of the package
-`ghcr.io/devantler-tech/provider-upjet-unifi`. Newer versions are listed under
-[Releases](https://github.com/devantler-tech/provider-upjet-unifi/releases).
+it only adds resource types; nothing reaches your console until you configure a key and create a
+resource.
 
 ## Configure
 
-The provider reads your controller's address and credentials from a Kubernetes `Secret`, which a
-`ProviderConfig` points at. Start from the templates in
-[`examples/cluster/providerconfig/`](examples/cluster/providerconfig/):
+1. Create an API key with write access at [unifi.ui.com](https://unifi.ui.com), under **API**. Its
+   account must own exactly one console: the provider refuses to guess between several.
+2. Put the key in the `Secret` in [`secret.yaml`](examples/providerconfig/secret.yaml) and apply it.
+   Keep the filled-in file out of Git.
+3. Apply [`clusterproviderconfig.yaml`](examples/providerconfig/clusterproviderconfig.yaml), and list
+   the namespaces that may use the key.
 
-1. Copy `secret.yaml.tmpl`, fill in `api_url` and either an `api_key` or a `username` and
-   `password`, and apply it. Keep the filled-in file out of Git.
-2. Apply `providerconfig.yaml`.
+**Whoever may create these resources in a listed namespace can change your network.** List only
+namespaces that your administrators alone can write to. To keep the key and the resources in one
+namespace, use a [`ProviderConfig`](examples/providerconfig/providerconfig.yaml) instead.
 
-That configures the cluster-scoped examples. The namespaced examples reference a
-`ClusterProviderConfig` instead: to run those, use the same secret and apply
-`clusterproviderconfig.yaml` from
-[`examples/namespaced/providerconfig/`](examples/namespaced/providerconfig/). A namespaced resource
-can also use a `ProviderConfig` in its own namespace; that directory has a template for it too.
+To reach a console directly, set the provider's `--controller-url` argument to its `https` address.
+The console needs a certificate that the provider trusts, and the key must come from that console.
 
-Supported credential keys are `api_url`, `username`, `password`, `api_key`, `site`,
-`allow_insecure`, `hardware_id` and `cloud_connector`. Set `allow_insecure` only for a controller
-with a self-signed certificate.
+## Create resources
 
-## Create a resource
+| Resource       | Example                                         | What it manages                                                |
+|----------------|-------------------------------------------------|----------------------------------------------------------------|
+| `DNSRecord`    | [dnsrecord.yaml](examples/dnsrecord.yaml)       | an `A`, `AAAA`, `CNAME` or `TXT` record that the console serves |
+| `VPNClient`    | [vpnclient.yaml](examples/vpnclient.yaml)       | a WireGuard VPN that the console connects to                   |
+| `TrafficRoute` | [trafficroute.yaml](examples/trafficroute.yaml) | which addresses or domains leave through which network         |
 
-Every resource you create changes the live controller, so begin with something harmless on a
-network you can afford to experiment on. Most examples come in two flavours: cluster-scoped
-(the resource belongs to no namespace) and namespaced (it lives in a Kubernetes namespace). You
-can create as many resources of either flavour as you need.
+A `TrafficRoute` names its network, for example a `VPNClient`, so you never copy an ID.
 
-| Resource         | Cluster                                          | Namespaced                                          |
-|------------------|--------------------------------------------------|-----------------------------------------------------|
-| `Network`        | [network](examples/cluster/network/network.yaml) | [network](examples/namespaced/network/network.yaml) |
-| `Wlan`           | [wlan](examples/cluster/wlan/wlan.yaml)          | [wlan](examples/namespaced/wlan/wlan.yaml)          |
-| `firewall.Rule`  | [rule](examples/cluster/firewall/rule.yaml)      | —                                                   |
-| `radius.Profile` | [profile](examples/cluster/radius/profile.yaml)  | [profile](examples/namespaced/radius/profile.yaml)  |
-| `radius.User`    | [user](examples/cluster/radius/user.yaml)        | [user](examples/namespaced/radius/user.yaml)        |
-| `vpn.Server`     | [server](examples/cluster/vpn/server.yaml)       | [server](examples/namespaced/vpn/server.yaml)       |
-| `vpn.Client`     | [client](examples/cluster/vpn/client.yaml)       | [client](examples/namespaced/vpn/client.yaml)       |
+- **What already exists is adopted.** A `DNSRecord` adopts the record with the same name, type and
+  value. A `VPNClient` and a `TrafficRoute` adopt the one with the same name or description.
+- **Nothing is taken by accident.** When a DNS name already has another value, or several objects
+  match, the resource reports it and changes nothing. Set the `crossplane.io/external-name`
+  annotation to the ID of the object to take over.
+- **Settings you leave out stay as they are.** An update changes only the fields that differ.
+- **Deleting a resource deletes the object in UniFi.** To keep it, leave `Delete` out of
+  `spec.managementPolicies`. With `[Observe]` alone the provider only reads.
 
-The RADIUS and VPN examples are meant to be applied together: the VPN server points at the RADIUS
-profile through `radiusprofileIdRef`, and the RADIUS user at its network through `networkIdRef`, so
-neither needs a controller-assigned id pasted in after the fact.
+## Move from provider-upjet-unifi
 
-To manage something that already exists on the controller, tell Crossplane which object it is
-before the first reconcile, so it adopts the object instead of creating a duplicate. Crossplane's
-[import guide](https://docs.crossplane.io/latest/guides/import-existing-resources/) describes how.
+Version 2 replaces the generated `provider-upjet-unifi`. That package gets no more releases, and its
+other kinds have no replacement: open an [issue](https://github.com/devantler-tech/provider-unifi/issues)
+if you need one.
+
+| Before         | Now                                                               |
+|----------------|-------------------------------------------------------------------|
+| `Record`       | `DNSRecord`: `recordType` is `type`                               |
+| `Client`       | `VPNClient`                                                       |
+| `TrafficRoute` | `destination.ip` is `addresses`, and `networkId` is `networkName` |
+
+First remove `Delete` from the old resources' management policies. Then uninstall the old provider,
+and apply the new resources, which adopt what is there.
 
 ## Contribute
 
-[CONTRIBUTING.md](CONTRIBUTING.md) covers a safe first change, the local checks and how to submit.
-Most of this repository is generated, and the guide says which parts are and how to change them.
-Conventions for AI agents are in [`AGENTS.md`](AGENTS.md).
-
-## Report a bug
-
-Open an [issue](https://github.com/devantler-tech/provider-upjet-unifi/issues). Report a security
-vulnerability privately through
-[Report a vulnerability](https://github.com/devantler-tech/provider-upjet-unifi/security/advisories/new)
-instead.
+[CONTRIBUTING.md](CONTRIBUTING.md) covers a first change and the checks. Report a bug in an
+[issue](https://github.com/devantler-tech/provider-unifi/issues), and a security vulnerability
+[privately](https://github.com/devantler-tech/provider-unifi/security/advisories/new).
 
 ## License
 
-The provider code is Apache-2.0 (see [`LICENSE`](LICENSE)). The upstream
-`ubiquiti-community/terraform-provider-unifi` it is generated from is MPL-2.0; it is fetched at build
-time, not vendored.
+Apache-2.0, see [`LICENSE`](LICENSE).

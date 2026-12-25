@@ -192,6 +192,6 @@ help-special: crossplane.help
 -include build/makelib/local.xpkg.mk
 -include build/makelib/controlplane.mk
 
-# CI runs these before every build, as provider-upjet-unifi does.
+# CI runs these before every build.
 vendor: modules.download
 vendor.check: modules.check

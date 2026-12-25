@@ -76,16 +76,6 @@ jobs:
       # inline ${{ }} in run:, so its contents cannot inject shell syntax.
       VERSION: ${{ needs.resolve-version.outputs.version }}
     steps:
-      - name: Cleanup Disk
-        uses: jlumbroso/free-disk-space@ceedf095f4ec1a097402bc6bd80831f2e1a6fde6 # v2.0.0
-        with:
-          android: true
-          dotnet: true
-          haskell: true
-          tool-cache: true
-          large-packages: false
-          swap-storage: false
-
       - name: Setup QEMU
         uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
         with:
@@ -146,7 +136,7 @@ jobs:
     # (2026-07-02), leaving the provider Deployment at 0/1. The publish job
     # above does not sign, so the signature is attached here right after it
     # pushes. The Fulcio certificate identity this produces is
-    #   https://github.com/devantler-tech/provider-upjet-unifi/.github/workflows/publish-provider-package.yml@refs/tags/<version>
+    #   https://github.com/devantler-tech/provider-unifi/.github/workflows/publish-provider-package.yml@refs/tags/<version>
     # which the platform policy accepts alongside its publish-app identity.
     needs:
       - resolve-version
@@ -171,4 +161,4 @@ jobs:
         # contents cannot inject shell syntax (zizmor template-injection).
         env:
           VERSION: ${{ needs.resolve-version.outputs.version }}
-        run: cosign sign --yes "ghcr.io/devantler-tech/provider-upjet-unifi:${VERSION}"
+        run: cosign sign --yes "ghcr.io/devantler-tech/provider-unifi:${VERSION}"

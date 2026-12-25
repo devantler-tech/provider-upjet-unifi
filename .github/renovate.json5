@@ -9,7 +9,6 @@
   "minimumReleaseAge": "7 days",
   // The branches renovate should target
   "baseBranchPatterns": ["main"],
-  "ignorePaths": ["design/**"],
   "postUpdateOptions": ["gomodTidy"],
   // Our releases are decided from these titles
   "semanticCommits": "enabled",
@@ -43,6 +42,18 @@
       "depNameTemplate": "golangci/golangci-lint"
     },
     {
+      // We want a PR to bump the govulncheck version used through an env
+      // variable in any Github Actions, taking it from its Go module.
+      "customType": "regex",
+      "description": "Bump govulncheck version in workflows",
+      "managerFilePatterns": ["/^\\.github\\/workflows\\/[^/]+\\.ya?ml$/"],
+      "matchStrings": [
+        "GOVULNCHECK_VERSION: [\"']?(?<currentValue>[^\"'\\n]+)[\"']?\\n"
+      ],
+      "datasourceTemplate": "go",
+      "depNameTemplate": "golang.org/x/vuln"
+    },
+    {
       // We want a PR to bump docker buildx versions used through env variables in
       // any Github Actions, taking it from the official Github repository releases.
       "customType": "regex",
@@ -64,16 +75,6 @@
       "datasourceTemplate": "github-releases",
       "depNameTemplate": "golangci/golangci-lint",
       "extractVersionTemplate": "^v(?<version>.*)$"
-    },
-    {
-      // We want a PR to bump uptest versions used through make variables in
-      // the Makefile, taking it from the official Github repository releases.
-      "customType": "regex",
-      "description": "Bump Uptest version in the Makefile",
-      "managerFilePatterns": ["/^Makefile$/"],
-      "matchStrings": ["UPTEST_VERSION \\??= (?<currentValue>.*?)\\n"],
-      "datasourceTemplate": "github-releases",
-      "depNameTemplate": "crossplane/uptest"
     },
     {
       // We want a PR to bump kind versions used through make variables in
@@ -123,9 +124,17 @@
       // hold its updates forever. Once a week is enough for the install example.
       "matchManagers": ["crossplane"],
       "matchDatasources": ["docker"],
-      "matchPackageNames": ["ghcr.io/devantler-tech/provider-upjet-unifi"],
+      "matchPackageNames": ["ghcr.io/devantler-tech/provider-unifi"],
       "minimumReleaseAge": "0 days",
       "schedule": ["* 0-5 * * 1"],
+      "automerge": false
+    },
+    {
+      // The base image has no release date, so the seven-day wait would hold its
+      // updates forever. Its pull requests are never merged automatically.
+      "matchDatasources": ["docker"],
+      "matchPackageNames": ["gcr.io/distroless/static"],
+      "minimumReleaseAge": "0 days",
       "automerge": false
     },
     {
@@ -172,6 +181,9 @@
     {
       // We want dedicated PRs for each bump to non-kubernetes Go dependencies, but
       // only if there are known vulnerabilities in the current version.
+      // Only go.mod: the govulncheck version in the workflows is a go
+      // datasource too, and must keep its updates.
+      "matchManagers": ["gomod"],
       "matchDatasources": ["go"],
       "matchPackageNames": ["!k8s.io{/,}**", "!sigs.k8s.io{/,}**"],
       "enabled": false,
@@ -181,6 +193,7 @@
       // We want a single PR for all minor and patch bumps to non-kubernetes Go
       // dependencies, but only if there are known vulnerabilities in the current
       // version.
+      "matchManagers": ["gomod"],
       "matchDatasources": ["go"],
       "matchPackageNames": ["!k8s.io{/,}**", "!sigs.k8s.io{/,}**"],
       "enabled": false,

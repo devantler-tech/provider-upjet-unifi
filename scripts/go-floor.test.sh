@@ -31,14 +31,11 @@ if ! awk -v actual="$module_version" -v minimum="$minimum" 'BEGIN {
 fi
 
 ci_version=$(read_yaml_value "$root/.github/workflows/ci.yml" GO_VERSION)
-e2e_version=$(read_yaml_value "$root/.github/workflows/e2e.yaml" GO_VERSION)
 publish_version=$(read_yaml_value \
 	"$root/.github/workflows/publish-provider-package.yml" go-version)
 
 [ "$ci_version" = "$module_version" ] ||
 	fail "ci.yml installs $ci_version, but go.mod requires $module_version"
-[ "$e2e_version" = "$module_version" ] ||
-	fail "e2e.yaml installs $e2e_version, but go.mod requires $module_version"
 [ "$publish_version" = "$module_version" ] ||
 	fail "publish-provider-package.yml selects $publish_version, but go.mod requires $module_version"
 

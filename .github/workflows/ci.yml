@@ -18,76 +18,10 @@ env:
   # Common versions
   GO_VERSION: "1.27.5"
   GOLANGCI_VERSION: "v2.16.0"
+  GOVULNCHECK_VERSION: "v1.11.0"
   DOCKER_BUILDX_VERSION: "v0.39.1"
 
 jobs:
-  report-breaking-changes:
-    runs-on: ubuntu-24.04
-    # Reads the pull request's labels for the 'breaking change' acceptance.
-    permissions:
-      contents: read
-      pull-requests: read
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          submodules: true
-
-      - name: Get modified CRDs
-        id: modified-crds
-        uses: tj-actions/changed-files@9426d40962ed5378910ee2e21d5f8c6fcbf2dd96 # v47.0.6
-        with:
-          files: |
-            package/crds/**
-          # A renamed CRD file (a changed group or plural) removes the old API. By
-          # default a rename is listed by its new path alone, which the gate reads as
-          # a new CRD, so list it as the old path deleted and the new one added.
-          output_renamed_files_as_deleted_and_added: "true"
-
-      # Both checks below compare against the pull request's base commit, which
-      # the shallow checkout does not contain, and fail if it cannot resolve it.
-      - name: Fetch the pull request base
-        if: github.event_name == 'pull_request'
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: git fetch --no-tags --depth=1 origin "${BASE_SHA}"
-
-      - name: Setup Go
-        if: github.event_name == 'pull_request' && steps.modified-crds.outputs.any_modified == 'true'
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version: ${{ env.GO_VERSION }}
-          cache: false
-
-      # Fails the job on a breaking CRD OpenAPI v3 schema change, including a
-      # removed CRD, and when the check cannot run. A pull request that intends
-      # the reported changes carries the "breaking change" label; the label is
-      # read when the step runs, so re-running the job after adding it applies
-      # it. The label never accepts a check that could not run.
-      - name: Check CRD OpenAPI v3 schemas for breaking changes
-        if: github.event_name == 'pull_request' && steps.modified-crds.outputs.any_modified == 'true'
-        env:
-          MODIFIED_CRD_LIST: ${{ steps.modified-crds.outputs.all_modified_files }}
-          CRDDIFF_BASE: ${{ github.event.pull_request.base.sha }}
-          GH_TOKEN: ${{ github.token }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-        run: |
-          labels="$(gh pr view "${PR_NUMBER}" --repo "${GITHUB_REPOSITORY}" --json labels --jq '.labels[].name')"
-          accept=false
-          if grep -qxF 'breaking change' <<<"${labels}"; then
-            accept=true
-            echo "::notice::The 'breaking change' label is set; reported breaking CRD changes are accepted."
-          fi
-          CRDDIFF_ACCEPT_BREAKING="${accept}" make crddiff
-
-      # Reports each generated resource whose native state schema version differs
-      # from the base, or that none does. It fails when an input is missing.
-      - name: Report native schema version changes
-        if: github.event_name == 'pull_request'
-        env:
-          SCHEMA_DIFF_BASE: ${{ github.event.pull_request.base.sha }}
-        run: make schema-version-diff
-
   lint:
     runs-on: ubuntu-24.04
 
@@ -96,6 +30,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: true
+          persist-credentials: false
 
       - name: Setup Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -159,14 +94,12 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: true
+          persist-credentials: false
 
       - name: Setup Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: ${{ env.GO_VERSION }}
-
-      - name: Install goimports
-        run: go install golang.org/x/tools/cmd/goimports
 
       - name: Find the Go Build Cache
         id: go
@@ -190,7 +123,14 @@ jobs:
         run: make vendor vendor.check
 
       - name: Check Diff
-        run: make check-diff
+        id: check-diff
+        run: |
+          mkdir -p _output
+          make check-diff
+
+      - name: Show Diff
+        if: failure() && steps.check-diff.outcome == 'failure'
+        run: git diff
 
   unit-tests:
     runs-on: ubuntu-24.04
@@ -200,9 +140,10 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: true
-
-      - name: Fetch History
-        run: git fetch --prune --unshallow
+          # The build derives version metadata from history and tags. A full
+          # checkout needs no token afterwards, unlike a later git fetch.
+          fetch-depth: 0
+          persist-credentials: false
 
       - name: Setup Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -230,14 +171,42 @@ jobs:
       - name: Vendor Dependencies
         run: make vendor vendor.check
 
+      # `make test` runs every test twice, and the coverage run takes only two packages at a time.
       - name: Run Unit Tests
-        run: make -j2 test
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          mkdir -p _output/tests/linux_amd64
+          # -trimpath like the other builds, so that this reuses the packages they have compiled.
+          go test -trimpath -covermode=count -coverprofile=_output/tests/linux_amd64/coverage.txt ./...
 
       - name: Publish Unit Test Coverage
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
           flags: unittests
           files: _output/tests/linux_amd64/coverage.txt
+
+  vulnerability-scan:
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+
+      # Fails when any package the provider imports, from Go or from a
+      # dependency, has a known vulnerability. The advisory database changes on
+      # its own, so every push to main scans as well as every pull request.
+      # Package mode reports every vulnerability in an imported package, reached
+      # or not.
+      - name: Scan for Vulnerabilities
+        run: go run "golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION}" -scan package ./...
 
   local-deploy:
     runs-on: ubuntu-24.04
@@ -247,9 +216,10 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: true
-
-      - name: Fetch History
-        run: git fetch --prune --unshallow
+          # The build derives version metadata from history and tags. A full
+          # checkout needs no token afterwards, unlike a later git fetch.
+          fetch-depth: 0
+          persist-credentials: false
 
       - name: Setup Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -292,8 +262,8 @@ jobs:
           persist-credentials: false
 
       # The examples are what adopters copy-paste, so they must be accepted by a
-      # real API server. This needs no UniFi controller and no credentials, which
-      # is why it can gate ordinary pull requests where e2e.yaml cannot.
+      # real API server. This needs no UniFi console and no credentials, which
+      # is why it can gate ordinary pull requests.
       - name: Create a Throwaway Cluster
         uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
         with:
@@ -321,9 +291,10 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: true
-
-      - name: Fetch History
-        run: git fetch --prune --unshallow
+          # The build derives version metadata from history and tags. A full
+          # checkout needs no token afterwards, unlike a later git fetch.
+          fetch-depth: 0
+          persist-credentials: false
 
       - name: Setup Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -375,11 +346,11 @@ jobs:
     timeout-minutes: 5
     needs:
       [
-        report-breaking-changes,
         lint,
         validate-renovate-config,
         check-diff,
         unit-tests,
+        vulnerability-scan,
         local-deploy,
         validate-examples,
         publish-artifacts,
@@ -390,11 +361,11 @@ jobs:
         with:
           check-workflow-startup: ${{ contains(fromJSON('["pull_request","push","merge_group"]'), github.event_name) }}
           job-results: >-
-            ${{ needs.report-breaking-changes.result }}
             ${{ needs.lint.result }}
             ${{ needs.validate-renovate-config.result }}
             ${{ needs.check-diff.result }}
             ${{ needs.unit-tests.result }}
+            ${{ needs.vulnerability-scan.result }}
             ${{ needs.local-deploy.result }}
             ${{ needs.validate-examples.result }}
             ${{ needs.publish-artifacts.result }}

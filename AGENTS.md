@@ -1,86 +1,59 @@
-# AGENTS.md — provider-upjet-unifi
+# AGENTS.md — provider-unifi
 
-Conventions for AI agents working in this repo. This is the **canonical** instructions file (plain
-Markdown, read natively by GitHub Copilot, Cursor, Codex, … and by Claude Code via the `CLAUDE.md` →
-`@AGENTS.md` shim). The monorepo's root [`AGENTS.md`](https://github.com/devantler-tech/monorepo/blob/main/AGENTS.md)
-holds the **shared engineering contract** (PR/commit conventions, trust gate, guardrails, draft-PR
-discipline); the rules below are what's **specific to this repo**.
+Conventions for AI agents in this repository. `CLAUDE.md` only points here. The monorepo's root
+[`AGENTS.md`](https://github.com/devantler-tech/monorepo/blob/main/AGENTS.md) holds the shared
+engineering contract; the rules below are specific to this repository.
 
 ## What this repo is
 
-A [Crossplane](https://crossplane.io) provider for **Ubiquiti UniFi**, generated with
-[Upjet](https://github.com/crossplane/upjet) from the
-[`ubiquiti-community/terraform-provider-unifi`](https://github.com/ubiquiti-community/terraform-provider-unifi)
-Terraform provider (registry source `ubiquiti-community/unifi`). It lets UniFi objects — networks, WLANs,
-firewall zones/policies/rules, VPN & WireGuard, devices, clients, RADIUS, DNS, sites and settings — be
-managed as Kubernetes custom resources and reconciled by GitOps, the same way the `platform` cluster
-consumes `provider-upjet-github`. It is a **shared library** in the devantler-tech portfolio.
-
-The provider's API surface (Go types, CRDs, controllers) is **generated** from the Terraform provider's
-schema; at runtime the generated controllers drive the Terraform provider's resource logic while exposing
-a pure Kubernetes API.
+A native [Crossplane](https://crossplane.io) provider for Ubiquiti UniFi, hand-written in Go on
+crossplane-runtime v2. It manages `DNSRecord`, `TrafficRoute` and `VPNClient` in the API group
+`unifi.m.crossplane.io`, version `v1alpha1`. Version 1 was `provider-upjet-unifi`, generated from a
+Terraform provider; nothing of it is left.
 
 ## Repository layout
 
-| Path                           | Contents                                                                                    |
-|--------------------------------|---------------------------------------------------------------------------------------------|
-| `config/external_name.go`      | one entry per Terraform resource — **drives coverage** (only configured resources generate) |
-| `config/unifi/config.go`       | resource grouping (ShortGroups) + Kind disambiguation                                       |
-| `config/provider.go`           | wires the group configurators for both cluster- and namespaced-scoped providers             |
-| `internal/clients/unifi.go`    | `ProviderConfig` → Terraform provider auth wiring (hand-maintained)                         |
-| `apis/{cluster,namespaced}/**` | **generated** API types                                                                     |
-| `internal/controller/**`       | **generated** controllers                                                                   |
-| `package/crds/**`              | **generated** CRDs                                                                          |
-| `config/generated.lst`         | **generated** list of the Terraform resources `make generate` emitted                       |
-| `examples/**`                  | example `ProviderConfig` + managed-resource manifests                                       |
-| `Makefile`                     | `TERRAFORM_*`/`TERRAFORM_PROVIDER_*` pins (source/version + per-arch SHA256) + Upjet wiring |
+| Path                                         | Contents                                                                  |
+|----------------------------------------------|---------------------------------------------------------------------------|
+| `apis/v1alpha1/*_types.go`                   | the kinds and provider configs: fields, validation and CEL rules          |
+| `apis/v1alpha1/zz_generated.*`               | **generated** methods                                                     |
+| `package/crds/**`                            | **generated** CRDs                                                        |
+| `apis/validation_test.go`                    | checks the examples and the rules against the CRDs, without a cluster     |
+| `internal/clients/unifi`                     | the client of the UniFi API; `unifitest` is a fake console for tests      |
+| `internal/controller/reconciler/external.go` | observe, adopt, create, update and delete, shared by every kind           |
+| `internal/controller/<kind>`                 | how one kind maps to the API                                              |
+| `internal/controller/controller_test.go`     | the scenarios of every kind against the fake console                      |
+| `examples/**`                                | install, provider configs and one example per kind                        |
 
-## Authentication
+To add a kind, write its type, describe it as a `reconciler.API`, and add scenarios.
 
-`internal/clients/unifi.go` reads the `ProviderConfig` credentials secret (JSON) into the Terraform
-provider configuration. Keys match the upstream provider schema: `api_url`, `username`, `password`,
-`api_key`, `site`, `allow_insecure`, `hardware_id`, `cloud_connector` (only present, non-empty keys are
-forwarded). Self-signed controllers are common — `allow_insecure` is supported.
+## Behaviour that must not regress
+
+- **An update sends the whole object back.** The console replaces an object on `PUT`, so the client
+  reads it first and changes only the managed fields (`TestUpdateKeepsUnknownFields`).
+- **A failure is never "does not exist".** Only a list that was read and lacks the object says so.
+  Anything else would create duplicates (`TestGetNeverMistakesAFailureForAMissingObject`).
+- **The provider never guesses.** Several consoles, networks or matching objects are an error, and so
+  is a DNS name with another value.
+- **No secret leaves the client.** A network holds VPN keys, so errors carry only a status and an
+  error code, a diff only field names, and the status no key (`TestErrorsHoldNoSecret`).
+- **No Kubernetes object decides where the API key is sent.** The address is `api.ui.com` or the
+  `--controller-url` argument, over `https`, without redirects or a proxy.
+- **Secrets are read only in the resource's own namespace,** except the one a `ClusterProviderConfig`
+  names, which works only for `spec.allowedNamespaces`.
 
 ## Validate before every PR
 
 ```sh
-make generate            # regenerate from the Terraform schema; never hand-edit generated output
-git diff --exit-code     # generated tree must be clean (no codegen drift)
-go build ./...           # compiles
+(cd apis && go generate ./...) && git diff --exit-code   # after a commit: no drift
 go vet ./...
 go test ./...
-make lint                # golangci-lint, 0 issues
+golangci-lint run ./...
+for t in scripts/*test.sh; do sh "$t"; done
 ```
-
-`make build` additionally assembles the Crossplane package image (xpkg) — it needs Docker and is what CI
-publishes on release.
-
-## Generated artifacts — never hand-edit
-
-`apis/**`, `internal/controller/**`, `package/crds/**` and `config/generated.lst` are produced by `make generate`. Change behaviour
-by editing `config/**` (external-name configs, groups, Kind overrides) or `internal/clients/unifi.go`, then
-**re-run the generator** — never edit the generated files directly.
 
 ## Maintenance
 
-The **roadmap of record** is this repo's GitHub Issues (native `Epic` issue types, sub-issue links and milestones). Triage
-incoming issues into that structure; use native issue types rather than duplicate classification labels. Implementing PRs use `Fixes #N`. Shared cross-repo rules and the
-draft-PR discipline live in the monorepo root `AGENTS.md`.
-
-Repo-specific watch-list for the daily engineer:
-
-- **Track upstream provider releases.** When
-  [`ubiquiti-community/terraform-provider-unifi`](https://github.com/ubiquiti-community/terraform-provider-unifi)
-  ships a release, bump `TERRAFORM_PROVIDER_VERSION` (+ `TERRAFORM_NATIVE_PROVIDER_BINARY`) in the
-  `Makefile`, **refresh the `TERRAFORM_PROVIDER_SHA256_LINUX_{AMD64,ARM64}` pins** from the release's
-  `*_SHA256SUMS` (the Dockerfile verifies them before unzip), `make generate`, and open a draft PR with
-  the regenerated tree. Bump `TERRAFORM_VERSION`'s `TERRAFORM_SHA256_LINUX_{AMD64,ARM64}` the same way.
-  New upstream resources → add `config/external_name.go` entries so they generate.
-- **Resource coverage.** All resources the upstream provider exposes should have an external-name config.
-  A new opaque-ID resource defaults to `config.IdentifierFromProvider`; refine to
-  `NameAsIdentifier`/`TemplatedStringAsIdentifier` only when the upstream identity warrants it.
-- **CI/CD health.** CI runs lint + `make generate` drift + build/test; the release workflow publishes the
-  xpkg to `ghcr.io/devantler-tech/provider-upjet-unifi`. Keep both green; root-cause failures.
-- **Agent-file freshness.** Keep this `AGENTS.md` in sync with the actual layout, the validate command,
-  and the generated-artifact list. Copilot reads `AGENTS.md` directly — don't let it drift.
+The roadmap is this repository's GitHub issues. Releases follow the pull request titles, and publish
+`ghcr.io/devantler-tech/provider-unifi`. The UniFi API is not documented by Ubiquiti: when a console
+update changes a field, fix the client and teach `unifitest` the same behaviour.
