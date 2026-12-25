@@ -70,7 +70,8 @@ A `TrafficRoute` names its network, for example a `VPNClient`, so you never copy
   annotation to the ID of the object to take over.
 - **Settings you leave out stay as they are.** An update changes only the fields that differ.
 - **Deleting a resource deletes the object in UniFi.** To keep it, leave `Delete` out of
-  `spec.managementPolicies`. With `[Observe]` alone the provider only reads.
+  `spec.managementPolicies`. With `[Observe]` alone the provider only reads,
+  and a `VPNClient` does not need its keys.
 
 ## Move from provider-upjet-unifi
 

@@ -13,6 +13,7 @@ import (
 	"github.com/crossplane/crossplane-runtime/v2/pkg/meta"
 	"github.com/crossplane/crossplane-runtime/v2/pkg/reconciler/managed"
 	"github.com/crossplane/crossplane-runtime/v2/pkg/resource"
+	xpv2 "github.com/crossplane/crossplane/apis/v2/core/v2"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/utils/ptr"
@@ -323,6 +324,28 @@ func TestVPNClientLifecycle(t *testing.T) {
 	s.remove(cr)
 	if n := len(s.srv.Objects(unifitest.Networks)); n != 1 {
 		t.Errorf("%d networks left, want the unrelated one", n)
+	}
+}
+
+// TestObservingNeedsOnlyTheName proves that a VPNClient that may not update
+// is observed without its keys: nothing would use a comparison with them.
+func TestObservingNeedsOnlyTheName(t *testing.T) {
+	t.Parallel()
+	s := steps(t, vpnclient.API)
+	s.srv.Add(unifitest.Networks, unifitest.Object{nameField: clusterName, "purpose": "vpn-client", "vpn_type": "wireguard-client", "enabled": true})
+	cr := vpn()
+	if _, err := s.observe(cr); err == nil {
+		t.Error("Observe without the key's Secret succeeded, want an error: the provider may update the VPN")
+	}
+
+	cr = vpn()
+	cr.SetManagementPolicies(xpv2.ManagementPolicies{xpv2.ManagementActionObserve})
+	got, err := s.observe(cr)
+	if err != nil || !got.ResourceExists || !got.ResourceUpToDate {
+		t.Errorf("Observe = %+v, %v, want an existing object and no error", got, err)
+	}
+	if !cr.Status.AtProvider.Enabled {
+		t.Error("the status does not show the VPN")
 	}
 }
 

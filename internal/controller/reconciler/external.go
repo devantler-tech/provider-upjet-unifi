@@ -115,6 +115,17 @@ func (e *external[T]) Observe(ctx context.Context, cr T) (managed.ExternalObserv
 	if meta.WasDeleted(cr) {
 		return managed.ExternalObservation{ResourceExists: true}, nil
 	}
+	cr.SetConditions(xpv2.Available())
+	// Reported so that the reconciler saves the ID of an adopted object.
+	// Without the LateInitialize policy, the update that adds the finalizer
+	// saves it.
+	out := managed.ExternalObservation{ResourceExists: true, ResourceUpToDate: true}
+	out.ResourceLateInitialized = adopted && allows(cr, xpv2.ManagementActionLateInitialize)
+	if !allows(cr, xpv2.ManagementActionUpdate) {
+		// Nothing would use a comparison, so what it needs, such as a
+		// Secret, does not have to exist.
+		return out, nil
+	}
 	want, err := e.fields(ctx, cr, o)
 	if err != nil {
 		return managed.ExternalObservation{}, err
@@ -124,17 +135,10 @@ func (e *external[T]) Observe(ctx context.Context, cr T) (managed.ExternalObserv
 		return managed.ExternalObservation{}, err
 	}
 	e.drift = want.Only(names)
-	cr.SetConditions(xpv2.Available())
-	return managed.ExternalObservation{
-		ResourceExists:   true,
-		ResourceUpToDate: len(names) == 0,
-		// Names only: a value can be a key.
-		Diff: strings.Join(names, ", "),
-		// Reported so that the reconciler saves the ID of an adopted
-		// object. Without the LateInitialize policy, the update that adds
-		// the finalizer saves it.
-		ResourceLateInitialized: adopted && lateInitializes(cr),
-	}, nil
+	out.ResourceUpToDate = len(names) == 0
+	// Names only: a value can be a key.
+	out.Diff = strings.Join(names, ", ")
+	return out, nil
 }
 
 // find returns the object that the external name names, or else the one that
@@ -231,10 +235,11 @@ func (e *external[T]) Delete(ctx context.Context, cr T) (managed.ExternalDelete,
 
 func (e *external[T]) Disconnect(context.Context) error { return nil }
 
-// lateInitializes reports whether the reconciler saves what Observe changed.
-func lateInitializes(mg resource.Managed) bool {
+// allows reports whether the management policies include an action. Without
+// policies every action is allowed.
+func allows(mg resource.Managed, action xpv2.ManagementAction) bool {
 	p := mg.GetManagementPolicies()
-	return len(p) == 0 || slices.Contains(p, xpv2.ManagementActionAll) || slices.Contains(p, xpv2.ManagementActionLateInitialize)
+	return len(p) == 0 || slices.Contains(p, xpv2.ManagementActionAll) || slices.Contains(p, action)
 }
 
 // SecretValue returns the value of a key of a Secret, without the space around
