@@ -46,7 +46,7 @@ const (
 
 var (
 	errNoKey    = errors.New("the API key is empty")
-	errBadKey   = errors.New("the API key contains characters that a header cannot carry")
+	errBadKey   = errors.New("the API key contains characters that no key has; the Secret must hold only the key, not JSON")
 	errURL      = errors.New("the controller URL is not a valid URL with only a scheme and a host")
 	errHTTPS    = errors.New("the controller URL must use https")
 	errRedirect = errors.New("refusing to follow a redirect from the controller")
@@ -150,7 +150,7 @@ func New(s Settings, site, key string) (*Client, error) {
 		return nil, errNoKey
 	}
 	for _, r := range key {
-		if r <= ' ' || r > '~' {
+		if r <= ' ' || r > '~' || r == '{' || r == '"' {
 			return nil, errBadKey
 		}
 	}

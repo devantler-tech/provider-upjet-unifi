@@ -31,6 +31,9 @@ func (o Object) ID() string {
 	return id
 }
 
+// secretPrefix starts the name of a field that holds a secret.
+const secretPrefix = "x_"
+
 // Value returns a field, and whether the object holds it with that type.
 func Value[T any](o Object, field string) (T, bool) {
 	var v *T
@@ -77,7 +80,7 @@ func (o Object) Differs(fields Fields) ([]string, error) {
 			return nil, fmt.Errorf("cannot encode the field %s", name)
 		}
 		want, live := decode(b), decode(o[name])
-		if live == nil && strings.HasPrefix(name, "x_") {
+		if live == nil && strings.HasPrefix(name, secretPrefix) {
 			continue
 		}
 		if !same(want, live) {
@@ -86,6 +89,19 @@ func (o Object) Differs(fields Fields) ([]string, error) {
 	}
 	slices.Sort(out)
 	return out, nil
+}
+
+// Hidden returns the names of the fields that hold a secret and that the
+// controller left out of its answer. An update replaces the whole object, so it
+// has to send them again.
+func (o Object) Hidden(fields Fields) []string {
+	var out []string
+	for name := range fields {
+		if strings.HasPrefix(name, secretPrefix) && decode(o[name]) == nil {
+			out = append(out, name)
+		}
+	}
+	return out
 }
 
 // Only returns the fields with the given names.

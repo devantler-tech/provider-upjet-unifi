@@ -30,27 +30,28 @@ type VPNClientParameters struct {
 	Subnet string `json:"subnet"`
 
 	// DefaultRoute is whether all of the site's traffic goes through the
-	// tunnel. Leave it false to send only the traffic of TrafficRoutes.
-	// +kubebuilder:default=false
+	// tunnel. Left unset, it is not managed: a new VPN client
+	// carries only the traffic of TrafficRoutes.
 	// +optional
-	DefaultRoute bool `json:"defaultRoute"`
+	DefaultRoute *bool `json:"defaultRoute,omitempty"`
 
-	// PullDNS is whether the site uses the DNS servers of the VPN.
-	// +kubebuilder:default=false
+	// PullDNS is whether the site uses the DNS servers of the VPN. Left
+	// unset, it is not managed: a new VPN client does not use them.
 	// +optional
-	PullDNS bool `json:"pullDns"`
+	PullDNS *bool `json:"pullDns,omitempty"`
 
-	// WireGuard is how to connect to the VPN server.
+	// WireGuard is how to connect to the VPN server. It replaces an uploaded
+	// configuration file.
 	WireGuard WireGuardParameters `json:"wireguard"`
 }
 
 // WireGuardParameters are the WireGuard settings of a VPNClient.
 type WireGuardParameters struct {
-	// Interface is the console's port that the tunnel leaves through.
-	// +kubebuilder:default=wan
+	// Interface is the console's port that the tunnel leaves through. Left
+	// unset, it is not managed: a new VPN client uses wan.
 	// +kubebuilder:validation:Pattern=`^wan[2-9]?$`
 	// +optional
-	Interface string `json:"interface"`
+	Interface *string `json:"interface,omitempty"`
 
 	// DNSServers are up to two DNS servers for the tunnel. Left unset, they
 	// are not managed.
@@ -75,12 +76,12 @@ type WireGuardPeer struct {
 	// +kubebuilder:validation:Pattern=`^([0-9]{1,3}\.){3}[0-9]{1,3}$`
 	IP string `json:"ip"`
 
-	// Port is the server's WireGuard port.
-	// +kubebuilder:default=51820
+	// Port is the server's WireGuard port. Left unset, it is not managed:
+	// a new VPN client uses 51820.
 	// +kubebuilder:validation:Minimum=1
 	// +kubebuilder:validation:Maximum=65535
 	// +optional
-	Port int64 `json:"port"`
+	Port *int64 `json:"port,omitempty"`
 
 	// PublicKey is the server's WireGuard public key.
 	// +kubebuilder:validation:Pattern=`^[A-Za-z0-9+/]{43}=$`

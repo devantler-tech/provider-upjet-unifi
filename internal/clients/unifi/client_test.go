@@ -211,6 +211,7 @@ func TestNewRefusesUnsafeSettings(t *testing.T) {
 		"no URL, the cloud":  {"", testSite, testKey, true},
 		"no key":             {good, testSite, " \n", false},
 		"split header":       {good, testSite, "a\r\nX: y", false},
+		"JSON of version 1":  {good, testSite, `{"api_key":"a"}`, false},
 		"no site":            {good, "", testKey, false},
 		"site leaves path":   {good, "../x", testKey, false},
 	} {

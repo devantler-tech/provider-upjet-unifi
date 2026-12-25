@@ -51,6 +51,10 @@ var API = reconciler.API[*v1alpha1.VPNClient]{
 	Defaults: unifi.Fields{
 		"enabled":                                true,
 		"purpose":                                purpose,
+		"vpn_client_default_route":               false,
+		"vpn_client_pull_dns":                    false,
+		"wireguard_interface":                    "wan",
+		"wireguard_client_peer_port":             51820,
 		"wireguard_client_preshared_key_enabled": false,
 	},
 	Show: func(cr *v1alpha1.VPNClient, o unifi.Object) {
@@ -74,15 +78,15 @@ func fields(ctx context.Context, in reconciler.Input[*v1alpha1.VPNClient], live 
 	}
 	f := unifi.Fields{
 		"ip_subnet":                        p.Subnet,
-		"vpn_client_default_route":         p.DefaultRoute,
-		"vpn_client_pull_dns":              p.PullDNS,
 		"wireguard_client_mode":            "manual",
-		"wireguard_interface":              p.WireGuard.Interface,
 		"wireguard_client_peer_ip":         p.WireGuard.Peer.IP,
-		"wireguard_client_peer_port":       p.WireGuard.Peer.Port,
 		"wireguard_client_peer_public_key": public,
 		"x_wireguard_private_key":          private,
 	}
+	set(f, "vpn_client_default_route", p.DefaultRoute)
+	set(f, "vpn_client_pull_dns", p.PullDNS)
+	set(f, "wireguard_interface", p.WireGuard.Interface)
+	set(f, "wireguard_client_peer_port", p.WireGuard.Peer.Port)
 	if live == nil {
 		f["name"], f["vpn_type"] = p.Name, vpnType
 	}
@@ -93,6 +97,13 @@ func fields(ctx context.Context, in reconciler.Input[*v1alpha1.VPNClient], live 
 		}
 	}
 	return f, nil
+}
+
+// set adds a field that the spec sets. One that it leaves out is not managed.
+func set[T any](f unifi.Fields, name string, v *T) {
+	if v != nil {
+		f[name] = *v
+	}
 }
 
 // key returns a WireGuard key from a Secret of the VPNClient's namespace.

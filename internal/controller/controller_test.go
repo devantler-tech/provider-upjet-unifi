@@ -30,11 +30,14 @@ import (
 )
 
 const (
-	namespace   = "unifi"
-	clusterName = "cluster"
-	nameField   = "name"
-	privateKey  = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE="
-	publicKey   = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAI="
+	namespace    = "unifi"
+	clusterName  = "cluster"
+	nameField    = "name"
+	enabledField = "enabled"
+	purposeField = "purpose"
+	subnet       = "192.0.2.0/24"
+	privateKey   = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE="
+	publicKey    = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAI="
 )
 
 // step runs what one reconcile does, with a new external client.
@@ -124,7 +127,7 @@ func record(value string) *v1alpha1.DNSRecord {
 }
 
 func liveRecord(value string) unifitest.Object {
-	return unifitest.Object{"key": "nas.example.com", "record_type": "A", "value": value, "enabled": false, "ttl": 300}
+	return unifitest.Object{"key": "nas.example.com", "record_type": "A", "value": value, enabledField: false, "ttl": 300}
 }
 
 func TestDNSRecordLifecycle(t *testing.T) {
@@ -133,7 +136,7 @@ func TestDNSRecordLifecycle(t *testing.T) {
 	cr := record("192.0.2.1")
 	s.reconcile(cr)
 	s.settled(cr)
-	if got := s.srv.Objects(unifitest.DNS)[0]; got["enabled"] != true || got["key"] != "nas.example.com" || got["record_type"] != "A" {
+	if got := s.srv.Objects(unifitest.DNS)[0]; got[enabledField] != true || got["key"] != "nas.example.com" || got["record_type"] != "A" {
 		t.Errorf("created %v", got)
 	}
 	cr.Spec.ForProvider.Value = "192.0.2.2"
@@ -160,7 +163,7 @@ func TestDNSRecordAdoptsTheSameValueAndLeavesTheRestAlone(t *testing.T) {
 	cr.Spec.ForProvider.Value = "192.0.2.3"
 	s.reconcile(cr)
 	got := s.srv.Objects(unifitest.DNS)[0]
-	if got["value"] != "192.0.2.3" || got["ttl"] != float64(300) || got["enabled"] != false {
+	if got["value"] != "192.0.2.3" || got["ttl"] != float64(300) || got[enabledField] != false {
 		t.Errorf("the update changed more than the value: %v", got)
 	}
 }
@@ -204,7 +207,7 @@ func TestDeletingAGoneRecordLeavesItsTwin(t *testing.T) {
 func route() *v1alpha1.TrafficRoute {
 	cr := &v1alpha1.TrafficRoute{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: clusterName}}
 	cr.Spec.ForProvider = v1alpha1.TrafficRouteParameters{
-		Description: "Cluster", NetworkName: "vpn", Addresses: []string{"192.0.2.0/24", "2001:db8::1"},
+		Description: "Cluster", NetworkName: "vpn", Addresses: []string{subnet, "2001:db8::1"},
 	}
 	return cr
 }
@@ -227,7 +230,7 @@ func TestTrafficRouteLifecycle(t *testing.T) {
 		t.Errorf("created %s\nwant    %s", got, want)
 	}
 
-	cr.Spec.ForProvider.Addresses = []string{"2001:DB8::1", "192.0.2.0/24"}
+	cr.Spec.ForProvider.Addresses = []string{"2001:DB8::1", subnet}
 	s.settled(cr)
 	cr.Spec.ForProvider.Addresses, cr.Spec.ForProvider.Domains = nil, []string{"example.com"}
 	if diff := s.reconcile(cr); diff != "domains, ip_addresses, matching_target" {
@@ -273,10 +276,10 @@ func vpn() *v1alpha1.VPNClient {
 	cr.Spec.ForProvider = v1alpha1.VPNClientParameters{
 		Name: clusterName, Subnet: "192.0.2.2/32",
 		WireGuard: v1alpha1.WireGuardParameters{
-			Interface: "wan", DNSServers: []string{"192.0.2.53"},
+			DNSServers:          []string{"192.0.2.53"},
 			PrivateKeySecretRef: v1alpha1.SecretKeyRef{Name: "wg", Key: "private"},
 			Peer: v1alpha1.WireGuardPeer{
-				IP: "198.51.100.1", Port: 51820,
+				IP:                 "198.51.100.1",
 				PublicKeySecretRef: &v1alpha1.SecretKeyRef{Name: "wg", Key: "public"},
 			},
 		},
@@ -295,13 +298,13 @@ func TestVPNClientLifecycle(t *testing.T) {
 	t.Parallel()
 	s := steps(t, vpnclient.API, keys(namespace, privateKey+"\n"))
 	// A network with the same name that is not a VPN client.
-	s.srv.Add(unifitest.Networks, unifitest.Object{nameField: clusterName, "purpose": "corporate"})
+	s.srv.Add(unifitest.Networks, unifitest.Object{nameField: clusterName, purposeField: "corporate"})
 	cr := vpn()
 	s.reconcile(cr)
 	s.settled(cr)
 	got := s.srv.Objects(unifitest.Networks)[1]
 	for field, want := range (unifitest.Object{
-		nameField: clusterName, "purpose": "vpn-client", "vpn_type": "wireguard-client", "enabled": true,
+		nameField: clusterName, purposeField: "vpn-client", "vpn_type": "wireguard-client", enabledField: true,
 		"x_wireguard_private_key": privateKey, "wireguard_client_peer_public_key": publicKey,
 		"wireguard_client_peer_port": float64(51820), "dhcpd_dns_1": "192.0.2.53",
 	}) {
@@ -332,7 +335,7 @@ func TestVPNClientLifecycle(t *testing.T) {
 func TestObservingNeedsOnlyTheName(t *testing.T) {
 	t.Parallel()
 	s := steps(t, vpnclient.API)
-	s.srv.Add(unifitest.Networks, unifitest.Object{nameField: clusterName, "purpose": "vpn-client", "vpn_type": "wireguard-client", "enabled": true})
+	s.srv.Add(unifitest.Networks, unifitest.Object{nameField: clusterName, purposeField: "vpn-client", "vpn_type": "wireguard-client", enabledField: true})
 	cr := vpn()
 	if _, err := s.observe(cr); err == nil {
 		t.Error("Observe without the key's Secret succeeded, want an error: the provider may update the VPN")
@@ -368,5 +371,80 @@ func TestVPNClientReadsOnlyValidKeysOfItsNamespace(t *testing.T) {
 				t.Errorf("wrote %v", w)
 			}
 		})
+	}
+}
+
+// TestVPNClientAdoptionKeepsWhatTheSpecLeavesOut proves that adopting a VPN
+// does not reset settings nobody asked for. Turning off the default route of
+// a VPN that carries the site's traffic would send it out unprotected.
+func TestVPNClientAdoptionKeepsWhatTheSpecLeavesOut(t *testing.T) {
+	t.Parallel()
+	s := steps(t, vpnclient.API, keys(namespace, privateKey))
+	s.srv.Add(unifitest.Networks, unifitest.Object{
+		nameField: clusterName, purposeField: "vpn-client", "vpn_type": "wireguard-client", enabledField: true,
+		"ip_subnet": "192.0.2.2/32", "vpn_client_default_route": true, "vpn_client_pull_dns": true,
+		"wireguard_client_mode": "manual", "wireguard_interface": "wan2", "wireguard_client_peer_ip": "198.51.100.1",
+		"wireguard_client_peer_port": 51999, "wireguard_client_peer_public_key": publicKey, "x_wireguard_private_key": privateKey,
+	})
+	cr := vpn()
+	cr.Spec.ForProvider.WireGuard.DNSServers = nil
+	s.settled(cr)
+
+	cr.Spec.ForProvider.DefaultRoute = ptr.To(false)
+	if diff := s.reconcile(cr); diff != "vpn_client_default_route" {
+		t.Errorf("diff %q, want only the default route that the spec now sets", diff)
+	}
+	s.settled(cr)
+}
+
+// TestTrafficRouteKeepsThePortsOfItsAddresses proves that changing the list
+// of addresses leaves the entries that stay as they are. An entry without its
+// ports would route all traffic of the address.
+func TestTrafficRouteKeepsThePortsOfItsAddresses(t *testing.T) {
+	t.Parallel()
+	s := steps(t, trafficroute.API)
+	s.srv.Add(unifitest.Networks, network())
+	entry := func(port int) map[string]any {
+		return map[string]any{"ip_or_subnet": subnet, "ip_version": "v4", "ports": []int{port}}
+	}
+	cr := route()
+	cr.Spec.ForProvider.Addresses = []string{subnet}
+	s.srv.Add(unifitest.Routes, unifitest.Object{
+		"description": cr.Spec.ForProvider.Description, enabledField: true, "matching_target": "IP",
+		"network_id": s.srv.Objects(unifitest.Networks)[0]["_id"], "ip_addresses": []any{entry(443), entry(8443)}, "domains": []any{},
+	})
+	s.settled(cr)
+
+	cr.Spec.ForProvider.Addresses = []string{"203.0.113.0/24", subnet}
+	s.reconcile(cr)
+	s.settled(cr)
+	got := asJSON(t, s.srv.Objects(unifitest.Routes)[0]["ip_addresses"])
+	for _, want := range []string{"[443]", "[8443]", "203.0.113.0/24"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("addresses are %s, want %s in them", got, want)
+		}
+	}
+	cr.Spec.ForProvider.Addresses = []string{"203.0.113.0/24"}
+	s.reconcile(cr)
+	s.settled(cr)
+	if got := asJSON(t, s.srv.Objects(unifitest.Routes)[0]["ip_addresses"]); strings.Contains(got, "192.0.2.0") {
+		t.Errorf("addresses are %s, want the removed one gone", got)
+	}
+}
+
+// TestVPNClientUpdateSendsAKeyThatTheConsoleHides proves that an update, which
+// replaces the whole object, never drops a key that the answer left out.
+func TestVPNClientUpdateSendsAKeyThatTheConsoleHides(t *testing.T) {
+	t.Parallel()
+	s := steps(t, vpnclient.API, keys(namespace, privateKey))
+	s.srv.Add(unifitest.Networks, unifitest.Object{
+		nameField: clusterName, purposeField: "vpn-client", "vpn_type": "wireguard-client", "ip_subnet": "192.0.2.9/32",
+	})
+	cr := vpn()
+	if diff := s.reconcile(cr); strings.Contains(diff, "x_wireguard_private_key") {
+		t.Errorf("diff %q names a key that the console hides", diff)
+	}
+	if got := s.srv.Objects(unifitest.Networks)[0]["x_wireguard_private_key"]; got != privateKey {
+		t.Error("the update left the private key out")
 	}
 }

@@ -8,8 +8,8 @@ package trafficroute
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"net/netip"
-	"slices"
 	"strings"
 
 	"github.com/crossplane/crossplane-runtime/v2/pkg/controller"
@@ -27,7 +27,9 @@ const (
 	errAddress  = "%q is not an IP address or a subnet"
 
 	fieldAddresses = "ip_addresses"
+	fieldAddress   = "ip_or_subnet"
 	fieldDomains   = "domains"
+	fieldDomain    = "domain"
 )
 
 // SetupGated adds the TrafficRoute controller once its CRD is established.
@@ -70,7 +72,7 @@ func fields(ctx context.Context, in reconciler.Input[*v1alpha1.TrafficRoute], li
 	}
 	domains := make([]unifi.Fields, 0, len(p.Domains))
 	for _, d := range p.Domains {
-		domains = append(domains, unifi.Fields{"domain": d})
+		domains = append(domains, unifi.Fields{fieldDomain: d})
 	}
 	f := unifi.Fields{"network_id": network, "matching_target": "IP"}
 	if len(domains) > 0 {
@@ -79,11 +81,11 @@ func fields(ctx context.Context, in reconciler.Input[*v1alpha1.TrafficRoute], li
 	if live == nil {
 		f["description"] = p.Description
 	}
-	if !holds(live, fieldAddresses, "ip_or_subnet", p.Addresses) {
-		f[fieldAddresses] = addresses
+	if list, changed := merge(live, fieldAddresses, fieldAddress, p.Addresses, addresses); changed {
+		f[fieldAddresses] = list
 	}
-	if !holds(live, fieldDomains, "domain", p.Domains) {
-		f[fieldDomains] = domains
+	if list, changed := merge(live, fieldDomains, fieldDomain, p.Domains, domains); changed {
+		f[fieldDomains] = list
 	}
 	if p.Enabled != nil {
 		f["enabled"] = *p.Enabled
@@ -99,31 +101,38 @@ func addressEntries(addresses []string) ([]unifi.Fields, error) {
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, unifi.Fields{"ip_or_subnet": a, "ip_version": version})
+		out = append(out, unifi.Fields{fieldAddress: a, "ip_version": version})
 	}
 	return out, nil
 }
 
-// holds reports whether the entries of a list of the route name exactly the
-// wanted destinations, in any order. An entry holds more than its name, such
-// as ports, which the comparison leaves alone.
-func holds(live unifi.Object, list, name string, want []string) bool {
-	if live == nil {
-		return false
+// merge returns the entries of a list of the route after a change to the
+// wanted ones, and whether they differ from the live ones. An entry holds more
+// than its name, such as ports, so a live entry that is still wanted stays as
+// it is. The new entries are in the order of the wanted names.
+func merge(live unifi.Object, list, name string, want []string, made []unifi.Fields) ([]any, bool) {
+	missing := make(map[string]unifi.Fields, len(want))
+	for i, v := range want {
+		missing[strings.ToLower(v)] = made[i]
 	}
+	wanted := maps.Clone(missing)
 	entries, _ := unifi.Value[[]map[string]json.RawMessage](live, list)
-	got := make([]string, 0, len(entries))
+	out := make([]any, 0, len(want))
 	for _, entry := range entries {
 		v, _ := unifi.Value[string](unifi.Object(entry), name)
-		got = append(got, strings.ToLower(v))
+		v = strings.ToLower(v)
+		if _, ok := wanted[v]; ok {
+			out = append(out, entry)
+			delete(missing, v)
+		}
 	}
-	wanted := make([]string, 0, len(want))
+	changed := live == nil || len(out) != len(entries) || len(missing) > 0
 	for _, v := range want {
-		wanted = append(wanted, strings.ToLower(v))
+		if entry, ok := missing[strings.ToLower(v)]; ok {
+			out = append(out, entry)
+		}
 	}
-	slices.Sort(got)
-	slices.Sort(wanted)
-	return slices.Equal(got, wanted)
+	return out, changed
 }
 
 func ipVersion(a string) (string, error) {

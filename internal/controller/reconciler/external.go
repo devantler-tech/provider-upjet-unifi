@@ -134,7 +134,9 @@ func (e *external[T]) Observe(ctx context.Context, cr T) (managed.ExternalObserv
 	if err != nil {
 		return managed.ExternalObservation{}, err
 	}
-	e.drift = want.Only(names)
+	if len(names) > 0 {
+		e.drift = want.Only(append(o.Hidden(want), names...))
+	}
 	out.ResourceUpToDate = len(names) == 0
 	// Names only: a value can be a key.
 	out.Diff = strings.Join(names, ", ")

@@ -65,10 +65,10 @@ spec:
                   VPNClient.
                 properties:
                   defaultRoute:
-                    default: false
                     description: |-
                       DefaultRoute is whether all of the site's traffic goes through the
-                      tunnel. Leave it false to send only the traffic of TrafficRoutes.
+                      tunnel. Left unset, it is not managed: a new VPN client
+                      carries only the traffic of TrafficRoutes.
                     type: boolean
                   name:
                     description: Name is the name of the VPN client in UniFi. Immutable.
@@ -79,9 +79,9 @@ spec:
                     - message: spec.forProvider.name is immutable
                       rule: self == oldSelf
                   pullDns:
-                    default: false
-                    description: PullDNS is whether the site uses the DNS servers
-                      of the VPN.
+                    description: |-
+                      PullDNS is whether the site uses the DNS servers of the VPN. Left
+                      unset, it is not managed: a new VPN client does not use them.
                     type: boolean
                   subnet:
                     description: |-
@@ -90,7 +90,9 @@ spec:
                     pattern: ^([0-9]{1,3}\.){3}[0-9]{1,3}/[0-9]{1,2}$
                     type: string
                   wireguard:
-                    description: WireGuard is how to connect to the VPN server.
+                    description: |-
+                      WireGuard is how to connect to the VPN server. It replaces an uploaded
+                      configuration file.
                     properties:
                       dnsServers:
                         description: |-
@@ -103,9 +105,9 @@ spec:
                         type: array
                         x-kubernetes-list-type: atomic
                       interface:
-                        default: wan
-                        description: Interface is the console's port that the tunnel
-                          leaves through.
+                        description: |-
+                          Interface is the console's port that the tunnel leaves through. Left
+                          unset, it is not managed: a new VPN client uses wan.
                         pattern: ^wan[2-9]?$
                         type: string
                       peer:
@@ -116,8 +118,9 @@ spec:
                             pattern: ^([0-9]{1,3}\.){3}[0-9]{1,3}$
                             type: string
                           port:
-                            default: 51820
-                            description: Port is the server's WireGuard port.
+                            description: |-
+                              Port is the server's WireGuard port. Left unset, it is not managed:
+                              a new VPN client uses 51820.
                             format: int64
                             maximum: 65535
                             minimum: 1

@@ -37,6 +37,10 @@ The provider is ready when the second command shows `INSTALLED` and `HEALTHY` as
 it only adds resource types; nothing reaches your console until you configure a key and create a
 resource.
 
+If your Crossplane does not activate new resource types by default, list
+`*.unifi.m.crossplane.io` in a `ManagedResourceActivationPolicy`.
+
+
 ## Configure
 
 1. Create an API key with write access at [unifi.ui.com](https://unifi.ui.com), under **API**. Its
@@ -85,8 +89,21 @@ if you need one.
 | `Client`       | `VPNClient`                                                       |
 | `TrafficRoute` | `destination.ip` is `addresses`, and `networkId` is `networkName` |
 
-First remove `Delete` from the old resources' management policies. Then uninstall the old provider,
-and apply the new resources, which adopt what is there.
+Your console keeps its records, routes and VPNs if you follow this order. **Do not change the package
+of the installed provider to version 2:** Crossplane refuses it, and nothing manages UniFi until you
+change it back.
+
+1. Remove `Delete` from `spec.managementPolicies` of every old resource. A policy of `["*"]` includes
+   it, so list the others instead: `[Observe, Create, Update, LateInitialize]`.
+2. Give every traffic route without a description one in UniFi. The new provider finds a route by it.
+3. While the old provider still runs, delete the old resources, and then its `ProviderConfig` and
+   `ClusterProviderConfig` objects. Wait until they are gone.
+4. Uninstall the old provider, and wait until
+   `kubectl get crds | grep unifi.m.crossplane.io` shows nothing.
+5. [Install](#install) and [configure](#configure) this provider. Its Secret holds only the API key,
+   not JSON, and the site is `spec.site` of the configuration, not a field of each resource.
+6. Apply the new resources with `managementPolicies: [Observe]`. One that is `READY` has found
+   its object in UniFi, and one that finds none reports an error. Then allow the other actions.
 
 ## Contribute
 
