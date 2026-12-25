@@ -40,7 +40,6 @@ resource.
 If your Crossplane does not activate new resource types by default, list
 `*.unifi.m.crossplane.io` in a `ManagedResourceActivationPolicy`.
 
-
 ## Configure
 
 1. Create an API key with write access at [unifi.ui.com](https://unifi.ui.com), under **API**. Its
@@ -76,6 +75,8 @@ A `TrafficRoute` names its network, for example a `VPNClient`, so you never copy
 - **Deleting a resource deletes the object in UniFi.** To keep it, leave `Delete` out of
   `spec.managementPolicies`. With `[Observe]` alone the provider only reads,
   and a `VPNClient` does not need its keys.
+- **A new VPN key may need a second change.** If your console hides the private key, the provider sees
+  no difference when only the key in the Secret changes, and sends it with the next other change.
 
 ## Move from provider-upjet-unifi
 
@@ -95,9 +96,10 @@ change it back.
 
 1. Remove `Delete` from `spec.managementPolicies` of every old resource. A policy of `["*"]` includes
    it, so list the others instead: `[Observe, Create, Update, LateInitialize]`.
-2. Give every traffic route without a description one in UniFi. The new provider finds a route by it.
-3. While the old provider still runs, delete the old resources, and then its `ProviderConfig` and
-   `ClusterProviderConfig` objects. Wait until they are gone.
+2. While the old provider still runs, delete the old resources, and then its `ProviderConfig` and
+   `ClusterProviderConfig` objects. If a tool such as Flux applies them from Git, remove them there.
+   Wait until they are gone.
+3. Give every traffic route without a description one in UniFi. The new provider finds a route by it.
 4. Uninstall the old provider, and wait until
    `kubectl get crds | grep unifi.m.crossplane.io` shows nothing.
 5. [Install](#install) and [configure](#configure) this provider. Its Secret holds only the API key,
