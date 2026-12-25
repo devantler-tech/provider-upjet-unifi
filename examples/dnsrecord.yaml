@@ -1,0 +1,12 @@
+---
+# The console answers nas.example.com with this address on the local network.
+apiVersion: unifi.m.crossplane.io/v1alpha1
+kind: DNSRecord
+metadata:
+  name: nas
+  namespace: unifi-admin
+spec:
+  forProvider:
+    name: nas.example.com
+    type: A
+    value: 192.0.2.10

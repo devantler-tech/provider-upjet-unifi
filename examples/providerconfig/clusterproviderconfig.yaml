@@ -1,0 +1,20 @@
+---
+# Managed resources use the ClusterProviderConfig named "default" unless they
+# set spec.providerConfigRef. Whoever can create a managed resource of this
+# provider can change the network, so the provider refuses every managed
+# resource outside spec.allowedNamespaces. List only namespaces that platform
+# admins alone can write to.
+apiVersion: unifi.m.crossplane.io/v1alpha1
+kind: ClusterProviderConfig
+metadata:
+  name: default
+spec:
+  site: default
+  allowedNamespaces:
+    - unifi-admin
+  credentials:
+    source: Secret
+    secretRef:
+      name: unifi-api-key
+      namespace: crossplane-system
+      key: key

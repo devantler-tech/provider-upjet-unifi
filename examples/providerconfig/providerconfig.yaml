@@ -1,0 +1,26 @@
+---
+# A namespaced alternative to the ClusterProviderConfig: managed resources of
+# its own namespace that set
+#   providerConfigRef: {kind: ProviderConfig, name: unifi}
+# use the API key in the Secret of that namespace. Replace the placeholder.
+apiVersion: unifi.m.crossplane.io/v1alpha1
+kind: ProviderConfig
+metadata:
+  name: unifi
+  namespace: unifi-admin
+spec:
+  site: default
+  credentials:
+    source: Secret
+    secretRef:
+      name: unifi-api-key
+      key: key
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: unifi-api-key
+  namespace: unifi-admin
+type: Opaque
+stringData:
+  key: REPLACE_WITH_UNIFI_API_KEY

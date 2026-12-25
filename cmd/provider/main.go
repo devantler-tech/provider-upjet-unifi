@@ -1,18 +1,30 @@
-// Package main is the entrypoint for the UniFi Crossplane provider binary; it
-// wires up and starts the controller manager for the generated managed resources.
+// SPDX-FileCopyrightText: 2026 The devantler-tech Authors and The Crossplane Authors
+//
+// SPDX-License-Identifier: Apache-2.0
+
+// Package main runs provider-unifi.
 package main
 
 import (
-	"context"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"time"
 
 	"github.com/alecthomas/kingpin/v2"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/client-go/tools/leaderelection/resourcelock"
+	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/cache"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/log/zap"
+	"sigs.k8s.io/controller-runtime/pkg/metrics"
+
 	changelogsv1alpha1 "github.com/crossplane/crossplane-runtime/v2/apis/changelogs/proto/v1alpha1"
-	xpcontroller "github.com/crossplane/crossplane-runtime/v2/pkg/controller"
-	"github.com/crossplane/crossplane-runtime/v2/pkg/errors"
+	"github.com/crossplane/crossplane-runtime/v2/pkg/controller"
 	"github.com/crossplane/crossplane-runtime/v2/pkg/feature"
 	"github.com/crossplane/crossplane-runtime/v2/pkg/gate"
 	"github.com/crossplane/crossplane-runtime/v2/pkg/logging"
@@ -20,131 +32,107 @@ import (
 	"github.com/crossplane/crossplane-runtime/v2/pkg/reconciler/customresourcesgate"
 	"github.com/crossplane/crossplane-runtime/v2/pkg/reconciler/managed"
 	"github.com/crossplane/crossplane-runtime/v2/pkg/statemetrics"
-	ujconfig "github.com/crossplane/upjet/v2/pkg/config"
-	tjcontroller "github.com/crossplane/upjet/v2/pkg/controller"
-	"github.com/crossplane/upjet/v2/pkg/terraform"
-	"google.golang.org/grpc"
-	"google.golang.org/grpc/credentials/insecure"
-	authv1 "k8s.io/api/authorization/v1"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
-	"k8s.io/client-go/tools/leaderelection/resourcelock"
-	ctrl "sigs.k8s.io/controller-runtime"
-	"sigs.k8s.io/controller-runtime/pkg/cache"
-	"sigs.k8s.io/controller-runtime/pkg/log/zap"
-	"sigs.k8s.io/controller-runtime/pkg/manager"
-	"sigs.k8s.io/controller-runtime/pkg/metrics"
-	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
-	"sigs.k8s.io/controller-runtime/pkg/webhook"
+	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 
-	apisCluster "github.com/devantler-tech/provider-upjet-unifi/apis/cluster"
-	apisNamespaced "github.com/devantler-tech/provider-upjet-unifi/apis/namespaced"
-	"github.com/devantler-tech/provider-upjet-unifi/config"
-	"github.com/devantler-tech/provider-upjet-unifi/internal/clients"
-	controllerCluster "github.com/devantler-tech/provider-upjet-unifi/internal/controller/cluster"
-	controllerNamespaced "github.com/devantler-tech/provider-upjet-unifi/internal/controller/namespaced"
-	"github.com/devantler-tech/provider-upjet-unifi/internal/features"
-	"github.com/devantler-tech/provider-upjet-unifi/internal/version"
-)
-
-const (
-	webhookTLSCertDirEnvVar = "WEBHOOK_TLS_CERT_DIR"
-	tlsServerCertDirEnvVar  = "TLS_SERVER_CERTS_DIR"
-	certsDirEnvVar          = "CERTS_DIR"
-	tlsServerCertDir        = "/tls/server"
+	"github.com/devantler-tech/provider-unifi/apis"
+	"github.com/devantler-tech/provider-unifi/internal/clients/unifi"
+	unificontroller "github.com/devantler-tech/provider-unifi/internal/controller"
+	"github.com/devantler-tech/provider-unifi/internal/version"
 )
 
 func main() {
 	var (
-		app                     = kingpin.New(filepath.Base(os.Args[0]), "Terraform based Crossplane provider for UniFi").DefaultEnvars()
-		debug                   = app.Flag("debug", "Run with debug logging.").Short('d').Bool()
-		syncPeriod              = app.Flag("sync", "Controller manager sync period such as 300ms, 1.5h, or 2h45m").Short('s').Default("1h").Duration()
-		pollInterval            = app.Flag("poll", "Poll interval controls how often an individual resource should be checked for drift.").Default("10m").Duration()
+		app            = kingpin.New(filepath.Base(os.Args[0]), "UniFi DNS records, traffic routes and VPN clients for Crossplane.").DefaultEnvars()
+		debug          = app.Flag("debug", "Run with debug logging.").Short('d').Bool()
+		leaderElection = app.Flag("leader-election", "Use leader election, so that only one of the provider pods that use it works at a time, also during a rollout. Turn it off only to run the provider outside a cluster.").Short('l').Default("true").Envar("LEADER_ELECTION").Bool()
+
+		syncInterval            = app.Flag("sync", "How often the informer caches are resynced. This does not check resources for drift; --poll does.").Short('s').Default("1h").Duration()
+		pollInterval            = app.Flag("poll", "How often individual resources will be checked for drift from the desired state. Observing a resource costs one to three API requests.").Default("5m").Duration()
 		pollStateMetricInterval = app.Flag("poll-state-metric", "State metric recording interval").Default("5s").Duration()
-		leaderElection          = app.Flag("leader-election", "Use leader election for the controller manager.").Short('l').Default("false").OverrideDefaultFromEnvar("LEADER_ELECTION").Bool()
-		maxReconcileRate        = app.Flag("max-reconcile-rate", "The global maximum rate per second at which resources may be checked for drift from the desired state.").Default("10").Int()
 
-		webhookPort          = app.Flag("webhook-port", "The port the webhook listens on").Default("9443").Envar("WEBHOOK_PORT").Int()
-		metricsBindAddress   = app.Flag("metrics-bind-address", "The address the metrics server listens on").Default(":8080").Envar("METRICS_BIND_ADDRESS").String()
-		changelogsSocketPath = app.Flag("changelogs-socket-path", "Path for changelogs socket (if enabled)").Default("/var/run/changelogs/changelogs.sock").Envar("CHANGELOGS_SOCKET_PATH").String()
-
-		terraformVersion = app.Flag("terraform-version", "Terraform version.").Required().Envar("TERRAFORM_VERSION").String()
-		providerSource   = app.Flag("terraform-provider-source", "Terraform provider source.").Required().Envar("TERRAFORM_PROVIDER_SOURCE").String()
-		providerVersion  = app.Flag("terraform-provider-version", "Terraform provider version.").Required().Envar("TERRAFORM_PROVIDER_VERSION").String()
+		maxReconcileRate = app.Flag("max-reconcile-rate", "The global maximum rate per second at which resources may checked for drift from the desired state.").Default("10").Int()
 
 		enableManagementPolicies = app.Flag("enable-management-policies", "Enable support for Management Policies.").Default("true").Envar("ENABLE_MANAGEMENT_POLICIES").Bool()
 		enableChangeLogs         = app.Flag("enable-changelogs", "Enable support for capturing change logs during reconciliation.").Default("false").Envar("ENABLE_CHANGE_LOGS").Bool()
+		changelogsSocketPath     = app.Flag("changelogs-socket-path", "Path for changelogs socket (if enabled)").Default("/var/run/changelogs/changelogs.sock").Envar("CHANGELOGS_SOCKET_PATH").String()
 
-		certsDirSet = false
-		// we record whether the command-line option "--certs-dir" was supplied
-		// in the registered PreAction for the flag.
-		certsDir = app.Flag("certs-dir", "The directory that contains the server key and certificate.").Default(tlsServerCertDir).Envar(certsDirEnvVar).PreAction(func(_ *kingpin.ParseContext) error {
-			certsDirSet = true
-			return nil
-		}).String()
+		enableSecretCache = app.Flag("enable-secret-cache", "Cache Secret objects. Off by default: the provider then reads only the Secrets its resources name, with direct API calls. When on, an informer caches every Secret the provider may list and watch, which keeps unrelated Secrets in its memory.").Default("false").Envar("ENABLE_SECRET_CACHE").Bool()
+
+		// Where the provider sends the API keys. It cannot come from an
+		// environment variable or a Kubernetes object a user can write.
+		controllerURL = app.Flag("controller-url", "The https address of the UniFi console, such as https://unifi.example.com. By default the provider goes through the UniFi cloud, api.ui.com, to the one console that the account of the API key owns.").NoEnvar().String()
 	)
-
 	kingpin.MustParse(app.Parse(os.Args[1:]))
 
 	zl := zap.New(zap.UseDevMode(*debug))
-	log := logging.NewLogrLogger(zl.WithName("provider-upjet-unifi"))
+	log := logging.NewLogrLogger(zl.WithName("provider-unifi"))
 	if *debug {
-		// The controller-runtime runs with a no-op logger by default. It is
-		// *very* verbose even at info level, so we only provide it a real
-		// logger when we're running in debug mode.
+		// The controller-runtime is *very* verbose even at info level, so we only
+		// provide it a real logger when we're running in debug mode.
 		ctrl.SetLogger(zl)
+	} else {
+		// Setting the controller-runtime logger to a no-op logger by default. This
+		// is not really needed, but otherwise we get a warning from the
+		// controller-runtime.
+		ctrl.SetLogger(zap.New(zap.WriteTo(io.Discard)))
 	}
-
-	log.Debug("Starting", "sync-period", syncPeriod.String(), "poll-interval", pollInterval.String(), "max-reconcile-rate", *maxReconcileRate)
 
 	cfg, err := ctrl.GetConfig()
 	kingpin.FatalIfError(err, "Cannot get API server rest config")
 
-	// Get the TLS certs directory from the environment variables set by
-	// Crossplane if they're available.
-	// In older XP versions we used WEBHOOK_TLS_CERT_DIR, in newer versions
-	// we use TLS_SERVER_CERTS_DIR. If an explicit certs dir is not supplied
-	// via the command-line options, then these environment variables are used
-	// instead.
-	if !certsDirSet {
-		// backwards-compatibility concerns
-		xpCertsDir := os.Getenv(certsDirEnvVar)
-		if xpCertsDir == "" {
-			xpCertsDir = os.Getenv(tlsServerCertDirEnvVar)
-		}
-		if xpCertsDir == "" {
-			xpCertsDir = os.Getenv(webhookTLSCertDirEnvVar)
-		}
-		// we probably don't need this condition but just to be on the
-		// safe side, if we are missing any kingpin machinery details...
-		if xpCertsDir != "" {
-			*certsDir = xpCertsDir
+	// Client options to control secret caching behavior.
+	var clientOpts client.Options
+	if !*enableSecretCache {
+		// When secret caching is disabled, configure the client to
+		// bypass the cache for Secret objects. This means Get/List calls
+		// for Secrets will go directly to the API server.
+		clientOpts = client.Options{
+			Cache: &client.CacheOptions{
+				DisableFor: []client.Object{&corev1.Secret{}},
+			},
 		}
 	}
 
-	mgr, err := ctrl.NewManager(cfg, ctrl.Options{
-		LeaderElection:   *leaderElection,
-		LeaderElectionID: "crossplane-leader-election-provider-upjet-unifi",
+	scheme := runtime.NewScheme()
+	kingpin.FatalIfError(clientgoscheme.AddToScheme(scheme), "Cannot add clientgo scheme")
+	kingpin.FatalIfError(apis.AddToScheme(scheme), "Cannot add UniFi APIs to scheme")
+	kingpin.FatalIfError(apiextensionsv1.AddToScheme(scheme), "Cannot add CustomResourceDefinition to scheme")
+
+	mgr, err := ctrl.NewManager(ratelimiter.LimitRESTConfig(cfg, *maxReconcileRate), ctrl.Options{
+		Scheme: scheme,
 		Cache: cache.Options{
-			SyncPeriod: syncPeriod,
+			SyncPeriod: syncInterval,
+			// CRD cache optimization: strip large schema data from CRDs
+			// before they enter the informer cache. This significantly
+			// reduces memory usage for providers with many large CRDs.
+			ByObject: map[client.Object]cache.ByObject{
+				&apiextensionsv1.CustomResourceDefinition{}: {
+					Transform: customresourcesgate.TransformStripCRDSchema,
+				},
+			},
 		},
-		Metrics: metricsserver.Options{
-			BindAddress: *metricsBindAddress,
-		},
-		WebhookServer: webhook.NewServer(
-			webhook.Options{
-				CertDir: *certsDir,
-				Port:    *webhookPort,
-			}),
+		Client: clientOpts,
+
+		// controller-runtime uses both ConfigMaps and Leases for leader
+		// election by default. Leases expire after 15 seconds, with a
+		// 10 seconds renewal deadline. We've observed leader loss due to
+		// renewal deadlines being exceeded when under high load - i.e.
+		// hundreds of reconciles per second and ~200rps to the API
+		// server. Switching to Leases only and longer leases appears to
+		// alleviate this.
+		LeaderElection:             *leaderElection,
+		LeaderElectionID:           "crossplane-leader-election-provider-unifi",
 		LeaderElectionResourceLock: resourcelock.LeasesResourceLock,
 		LeaseDuration:              func() *time.Duration { d := 60 * time.Second; return &d }(),
 		RenewDeadline:              func() *time.Duration { d := 50 * time.Second; return &d }(),
+		// A stopping pod gives up the lease at once, so that a rollout does not
+		// wait out the lease. The process exits as soon as the manager stops.
+		LeaderElectionReleaseOnCancel: true,
 	})
 	kingpin.FatalIfError(err, "Cannot create controller manager")
-	kingpin.FatalIfError(apisCluster.AddToScheme(mgr.GetScheme()), "Cannot add cluster-scoped UniFi APIs to scheme")
-	kingpin.FatalIfError(apisNamespaced.AddToScheme(mgr.GetScheme()), "Cannot add namespaced UniFi APIs to scheme")
-	kingpin.FatalIfError(apiextensionsv1.AddToScheme(mgr.GetScheme()), "Cannot add api-extensions APIs to scheme")
-	kingpin.FatalIfError(authv1.AddToScheme(mgr.GetScheme()), "Cannot add k8s authorization APIs to scheme")
 
 	metricRecorder := managed.NewMRMetricRecorder()
 	stateMetrics := statemetrics.NewMRStateMetrics()
@@ -152,103 +140,43 @@ func main() {
 	metrics.Registry.MustRegister(metricRecorder)
 	metrics.Registry.MustRegister(stateMetrics)
 
-	newControllerOptions := func(getProvider func() *ujconfig.Provider) tjcontroller.Options {
-		return tjcontroller.Options{
-			Options: xpcontroller.Options{
-				Logger:                  log,
-				GlobalRateLimiter:       ratelimiter.NewGlobal(*maxReconcileRate),
-				PollInterval:            *pollInterval,
-				MaxConcurrentReconciles: *maxReconcileRate,
-				Features:                &feature.Flags{},
-				MetricOptions: &xpcontroller.MetricOptions{
-					PollStateMetricInterval: *pollStateMetricInterval,
-					MRMetrics:               metricRecorder,
-					MRStateMetrics:          stateMetrics,
-				},
-			},
-			Provider: getProvider(),
-			// use the following WorkspaceStoreOption to enable the shared gRPC mode
-			// terraform.WithProviderRunner(terraform.NewSharedProvider(log, os.Getenv("TERRAFORM_NATIVE_PROVIDER_PATH"), terraform.WithNativeProviderArgs("-debuggable")))
-			WorkspaceStore: terraform.NewWorkspaceStore(log),
-			SetupFn:        clients.TerraformSetupBuilder(*terraformVersion, *providerSource, *providerVersion),
-			StartWebhooks:  *certsDir != "",
-		}
+	o := controller.Options{
+		Logger:                  log,
+		MaxConcurrentReconciles: *maxReconcileRate,
+		PollInterval:            *pollInterval,
+		GlobalRateLimiter:       ratelimiter.NewGlobal(*maxReconcileRate),
+		Features:                &feature.Flags{},
+		Gate:                    new(gate.Gate[schema.GroupVersionKind]),
+		MetricOptions: &controller.MetricOptions{
+			PollStateMetricInterval: *pollStateMetricInterval,
+			MRMetrics:               metricRecorder,
+			MRStateMetrics:          stateMetrics,
+		},
 	}
 
-	clusterOpts := newControllerOptions(config.GetProvider)
-	namespacedOpts := newControllerOptions(config.GetProviderNamespaced)
-
 	if *enableManagementPolicies {
-		clusterOpts.Features.Enable(features.EnableBetaManagementPolicies)
-		namespacedOpts.Features.Enable(features.EnableBetaManagementPolicies)
-		log.Info("Beta feature enabled", "flag", features.EnableBetaManagementPolicies)
+		o.Features.Enable(feature.EnableBetaManagementPolicies)
+		log.Info("Beta feature enabled", "flag", feature.EnableBetaManagementPolicies)
 	}
 
 	if *enableChangeLogs {
-		clusterOpts.Features.Enable(feature.EnableAlphaChangeLogs)
-		namespacedOpts.Features.Enable(feature.EnableAlphaChangeLogs)
+		o.Features.Enable(feature.EnableAlphaChangeLogs)
 		log.Info("Alpha feature enabled", "flag", feature.EnableAlphaChangeLogs)
 
 		conn, err := grpc.NewClient("unix://"+*changelogsSocketPath, grpc.WithTransportCredentials(insecure.NewCredentials()))
 		kingpin.FatalIfError(err, "failed to create change logs client connection at %s", *changelogsSocketPath)
 
-		clo := xpcontroller.ChangeLogOptions{
+		clo := controller.ChangeLogOptions{
 			ChangeLogger: managed.NewGRPCChangeLogger(
 				changelogsv1alpha1.NewChangeLogServiceClient(conn),
-				managed.WithProviderVersion(fmt.Sprintf("provider-upjet-aws:%s", version.Version))),
+				managed.WithProviderVersion(fmt.Sprintf("provider-unifi:%s", version.Version))),
 		}
-		clusterOpts.ChangeLogOptions = &clo
-		namespacedOpts.ChangeLogOptions = &clo
+		o.ChangeLogOptions = &clo
 	}
 
-	if *certsDir != "" {
-		kingpin.FatalIfError(controllerCluster.SetupWebhookWithManager(mgr), "Cannot setup cluster-scoped UniFi conversion webhooks")
-		kingpin.FatalIfError(controllerNamespaced.SetupWebhookWithManager(mgr), "Cannot setup namespaced UniFi conversion webhooks")
-	}
-
-	canSafeStart, err := canWatchCRD(context.TODO(), mgr)
-	kingpin.FatalIfError(err, "SafeStart precheck failed")
-	if canSafeStart {
-		crdGate := new(gate.Gate[schema.GroupVersionKind])
-		clusterOpts.Gate = crdGate
-		namespacedOpts.Gate = crdGate
-		kingpin.FatalIfError(customresourcesgate.Setup(mgr, xpcontroller.Options{
-			Logger:                  log,
-			Gate:                    crdGate,
-			MaxConcurrentReconciles: 1,
-		}), "Cannot setup CRD gate")
-		kingpin.FatalIfError(controllerCluster.SetupGated(mgr, clusterOpts), "Cannot setup cluster-scoped UniFi controllers")
-		kingpin.FatalIfError(controllerNamespaced.SetupGated(mgr, namespacedOpts), "Cannot setup namespaced UniFi controllers")
-	} else {
-		log.Info("Provider has missing RBAC permissions for watching CRDs, controller SafeStart capability will be disabled")
-		kingpin.FatalIfError(controllerCluster.Setup(mgr, clusterOpts), "Cannot setup cluster-scoped UniFi controllers")
-		kingpin.FatalIfError(controllerNamespaced.Setup(mgr, namespacedOpts), "Cannot setup namespaced UniFi controllers")
-	}
-
+	kingpin.FatalIfError(customresourcesgate.Setup(mgr, o), "Cannot setup CRD gate controller")
+	settings := unifi.Settings{ControllerURL: *controllerURL, HTTPClient: unifi.NewHTTPClient()}
+	kingpin.FatalIfError(unifi.CheckSettings(settings), "Cannot set up the UniFi client")
+	kingpin.FatalIfError(unificontroller.SetupGated(mgr, o, settings), "Cannot setup UniFi controllers")
 	kingpin.FatalIfError(mgr.Start(ctrl.SetupSignalHandler()), "Cannot start controller manager")
-}
-
-func canWatchCRD(ctx context.Context, mgr manager.Manager) (bool, error) {
-	if err := authv1.AddToScheme(mgr.GetScheme()); err != nil {
-		return false, err
-	}
-	verbs := []string{"get", "list", "watch"}
-	for _, verb := range verbs {
-		sar := &authv1.SelfSubjectAccessReview{
-			Spec: authv1.SelfSubjectAccessReviewSpec{
-				ResourceAttributes: &authv1.ResourceAttributes{
-					Group:    "apiextensions.k8s.io",
-					Resource: "customresourcedefinitions",
-					Verb:     verb,
-				},
-			},
-		}
-		if err := mgr.GetClient().Create(ctx, sar); err != nil {
-			return false, errors.Wrapf(err, "unable to perform RBAC check for verb %s on CustomResourceDefinitions", verbs)
-		}
-		if !sar.Status.Allowed {
-			return false, nil
-		}
-	}
-	return true, nil
 }

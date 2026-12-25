@@ -15,7 +15,10 @@ import (
 	"testing"
 )
 
-const testKey = "test-api-key"
+const (
+	testKey  = "test-api-key"
+	testSite = "default"
+)
 
 type call struct {
 	method, path, key, body string
@@ -42,7 +45,7 @@ func serve(t *testing.T, answers ...string) (*Client, *[]call) {
 		_, _ = io.WriteString(w, body)
 	}))
 	t.Cleanup(srv.Close)
-	c, err := New(Settings{ControllerURL: srv.URL}, "default", testKey)
+	c, err := New(Settings{ControllerURL: srv.URL}, testSite, testKey)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -180,7 +183,7 @@ func TestErrorsHoldNoSecret(t *testing.T) {
 func TestUnreachableControllerErrorHoldsNoURL(t *testing.T) {
 	t.Parallel()
 	srv := httptest.NewServer(http.NotFoundHandler())
-	c, err := New(Settings{ControllerURL: srv.URL}, "default", testKey)
+	c, err := New(Settings{ControllerURL: srv.URL}, testSite, testKey)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -198,16 +201,16 @@ func TestNewRefusesUnsafeSettings(t *testing.T) {
 		url, site, key string
 		ok             bool
 	}{
-		"good":               {good, "default", testKey, true},
-		"trailing slash":     {good + "/", "default", testKey, true},
-		"key with a newline": {good, "default", testKey + "\n", true},
-		"plain http":         {"http://unifi.example.com", "default", testKey, false},
-		"path":               {good + "/x", "default", testKey, false},
-		"query":              {good + "?x=1", "default", testKey, false},
-		"user":               {"https://a:b@unifi.example.com", "default", testKey, false},
-		"no URL":             {"", "default", testKey, false},
-		"no key":             {good, "default", " \n", false},
-		"split header":       {good, "default", "a\r\nX: y", false},
+		"good":               {good, testSite, testKey, true},
+		"trailing slash":     {good + "/", testSite, testKey, true},
+		"key with a newline": {good, testSite, testKey + "\n", true},
+		"plain http":         {"http://unifi.example.com", testSite, testKey, false},
+		"path":               {good + "/x", testSite, testKey, false},
+		"query":              {good + "?x=1", testSite, testKey, false},
+		"user":               {"https://a:b@unifi.example.com", testSite, testKey, false},
+		"no URL, the cloud":  {"", testSite, testKey, true},
+		"no key":             {good, testSite, " \n", false},
+		"split header":       {good, testSite, "a\r\nX: y", false},
 		"no site":            {good, "", testKey, false},
 		"site leaves path":   {good, "../x", testKey, false},
 	} {
@@ -233,5 +236,22 @@ func TestValue(t *testing.T) {
 	}
 	if _, err := o.with(Fields{idField: "x"}); err == nil {
 		t.Error("changing the ID must be refused")
+	}
+}
+
+func TestDiffers(t *testing.T) {
+	t.Parallel()
+	o := Object{
+		"port":  json.RawMessage(`"51820"`),
+		"name":  json.RawMessage(`"a"`),
+		"on":    json.RawMessage(`true`),
+		"x_key": json.RawMessage(`"old"`),
+	}
+	got, err := o.Differs(Fields{
+		"port": 51820, "name": "b", "on": true, "x_key": "new",
+		"x_hidden": "secret", "missing_false": false, "missing_empty": "", "missing_list": []string{}, "missing_true": true,
+	})
+	if want := "missing_true name x_key"; err != nil || strings.Join(got, " ") != want {
+		t.Errorf("got %v, %v, want %s", got, err, want)
 	}
 }

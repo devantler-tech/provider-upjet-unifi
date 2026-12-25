@@ -5,7 +5,7 @@
 # real cluster. kubectl has validated fields strictly since Kubernetes 1.25, so a
 # manifest that does not match the generated schema is a hard error for them. This
 # gate catches that offline — it needs a throwaway API server, but no UniFi
-# controller and no credentials, so it can run on an ordinary pull request.
+# account and no credentials, so it can run on an ordinary pull request.
 #
 # Usage: hack/validate-examples.sh
 # Requires: kubectl, and a KUBECONFIG pointing at a disposable cluster.
@@ -46,13 +46,17 @@ fail() {
 command -v kubectl >/dev/null 2>&1 || fail "kubectl is required but not installed"
 kubectl cluster-info >/dev/null 2>&1 || fail "no reachable cluster; point KUBECONFIG at a disposable one"
 
-# The namespaced examples place their ProviderConfig in crossplane-system, which
-# exists on any cluster that has Crossplane installed. A throwaway API server has
-# no Crossplane, so create the namespace to match what an adopter actually has.
+# The API key Secret of the ClusterProviderConfig example lives in
+# crossplane-system, which exists on any cluster that has Crossplane installed,
+# and the managed resource examples live in unifi-admin, the namespace the
+# example ClusterProviderConfig allows. A throwaway API server has neither, so
+# create them to match what an adopter actually has.
 # This only satisfies a namespace precondition — a schema-invalid manifest is
 # still rejected.
 log "==> Preparing namespaces"
-kubectl create namespace crossplane-system --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+for namespace in crossplane-system unifi-admin; do
+	kubectl create namespace "${namespace}" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+done
 
 log "==> Installing generated CRDs from package/crds"
 kubectl apply --server-side -f "${CRD_DIR}" >/dev/null
@@ -60,16 +64,21 @@ kubectl wait --for=condition=Established --timeout=120s -f "${CRD_DIR}" >/dev/nu
 log "    $(find "${CRD_DIR}" -name '*.yaml' | wc -l | tr -d ' ') CRDs established"
 
 # Collect the manifests up front so an enumeration failure surfaces as a failure
-# rather than as an empty loop that exits 0.
+# rather than as an empty or partial loop that exits 0. The listing is checked
+# before the loop: a process substitution would drop find's exit status, so a
+# find that fails partway would pass on a partial list.
 #
-# Every file under examples/ is enumerated, not just the YAML ones: the templated
-# credential examples are complete manifests that adopters copy and apply just
-# like the rest, so they are validated too. Narrowing the enumeration by
-# extension would hide them from the validated-or-excluded accounting below.
+# Every file under examples/ is enumerated, not just the YAML ones, so that a
+# file with another extension cannot escape the validated-or-excluded
+# accounting below. The credential Secrets are validated like the rest.
+listing="$(cd "${REPO_ROOT}" && find examples -type f | sort)" ||
+	fail "cannot list every file under examples/"
 manifests=()
 while IFS= read -r file; do
-	manifests+=("${file}")
-done < <(cd "${REPO_ROOT}" && find examples -type f | sort)
+	if [[ -n "${file}" ]]; then
+		manifests+=("${file}")
+	fi
+done <<<"${listing}"
 
 ((${#manifests[@]} > 0)) || fail "no example manifests found under examples/ — enumeration failed"
 

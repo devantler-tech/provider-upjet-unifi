@@ -1,0 +1,30 @@
+---
+# The console connects to a WireGuard server. The private key comes from a
+# Secret in the same namespace. Replace the placeholder with the output of
+# `wg genkey`, and keep the real key out of Git.
+apiVersion: unifi.m.crossplane.io/v1alpha1
+kind: VPNClient
+metadata:
+  name: office
+  namespace: unifi-admin
+spec:
+  forProvider:
+    name: office
+    subnet: 192.0.2.2/32
+    wireguard:
+      privateKeySecretRef:
+        name: office-wireguard
+        key: private-key
+      peer:
+        ip: 198.51.100.1
+        port: 51820
+        publicKey: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAI=
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: office-wireguard
+  namespace: unifi-admin
+type: Opaque
+stringData:
+  private-key: REPLACE_WITH_WIREGUARD_PRIVATE_KEY

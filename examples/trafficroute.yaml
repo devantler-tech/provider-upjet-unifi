@@ -1,0 +1,13 @@
+---
+# Traffic to these subnets leaves through the VPN client in vpnclient.yaml.
+apiVersion: unifi.m.crossplane.io/v1alpha1
+kind: TrafficRoute
+metadata:
+  name: office
+  namespace: unifi-admin
+spec:
+  forProvider:
+    description: Office through the VPN
+    networkName: office
+    addresses:
+      - 203.0.113.0/24

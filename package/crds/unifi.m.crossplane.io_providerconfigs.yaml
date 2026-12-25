@@ -26,10 +26,13 @@ spec:
       name: SECRET-NAME
       priority: 1
       type: string
-    name: v1beta1
+    name: v1alpha1
     schema:
       openAPIV3Schema:
-        description: A ProviderConfig configures a UniFi provider.
+        description: |-
+          A ProviderConfig configures how the UniFi provider authenticates for
+          the managed resources of its own namespace: with the API key in a Secret
+          of that namespace.
         properties:
           apiVersion:
             description: |-
@@ -52,66 +55,51 @@ spec:
             description: A ProviderConfigSpec defines the desired state of a ProviderConfig.
             properties:
               credentials:
-                description: Credentials required to authenticate to this provider.
+                description: Credentials locate the UniFi API key.
                 properties:
-                  env:
-                    description: |-
-                      Env is a reference to an environment variable that contains credentials
-                      that must be used to connect to the provider.
-                    properties:
-                      name:
-                        description: Name is the name of an environment variable.
-                        type: string
-                    required:
-                    - name
-                    type: object
-                  fs:
-                    description: |-
-                      Fs is a reference to a filesystem location that contains credentials that
-                      must be used to connect to the provider.
-                    properties:
-                      path:
-                        description: Path is a filesystem path.
-                        type: string
-                    required:
-                    - path
-                    type: object
                   secretRef:
-                    description: |-
-                      A SecretRef is a reference to a secret key that contains the credentials
-                      that must be used to connect to the provider.
+                    description: SecretRef names the Secret key that holds the API
+                      key.
                     properties:
                       key:
-                        description: The key to select.
+                        description: Key of the Secret whose value is the UniFi API
+                          key.
+                        minLength: 1
                         type: string
                       name:
-                        description: Name of the secret.
-                        type: string
-                      namespace:
-                        description: Namespace of the secret.
+                        description: Name of the Secret.
+                        minLength: 1
                         type: string
                     required:
                     - key
                     - name
-                    - namespace
                     type: object
                   source:
-                    description: Source of the provider credentials.
+                    description: |-
+                      Source of the API key. Only Secret is supported: the key is the
+                      value of secretRef.key in a Secret of the ProviderConfig's own
+                      namespace.
                     enum:
-                    - None
                     - Secret
-                    - InjectedIdentity
-                    - Environment
-                    - Filesystem
                     type: string
                 required:
+                - secretRef
                 - source
                 type: object
+              site:
+                default: default
+                description: |-
+                  Site is the short name of the UniFi site to manage, which the
+                  controller shows in its address: "default" for the first site.
+                pattern: ^[A-Za-z0-9_-]{1,128}$
+                type: string
             required:
             - credentials
             type: object
           status:
-            description: A ProviderConfigStatus reflects the observed state of a ProviderConfig.
+            description: |-
+              A ProviderConfigStatus defines the status of a ProviderConfig or a
+              ClusterProviderConfig.
             properties:
               conditions:
                 description: Conditions of the resource.

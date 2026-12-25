@@ -13,6 +13,7 @@ package unifi
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -33,6 +34,10 @@ const (
 	// maxResponseBytes bounds the response that the client reads.
 	maxResponseBytes = 16 << 20
 
+	// CloudURL is the address of the UniFi Site Manager API, which forwards
+	// requests to a console that no network path reaches.
+	CloudURL = "https://api.ui.com"
+
 	// networkPath is where a UniFi OS console serves the Network API.
 	networkPath = "/proxy/network"
 
@@ -46,6 +51,7 @@ var (
 	errHTTPS    = errors.New("the controller URL must use https")
 	errRedirect = errors.New("refusing to follow a redirect from the controller")
 	errSite     = errors.New("the site name may hold only letters, digits, - and _")
+	errConsole  = errors.New("the API key's account must own exactly one console; use --controller-url to reach another one")
 	errID       = errors.New("the object ID may hold only letters, digits, - and _")
 	errNoID     = errors.New("the controller answered without the object's ID; it may have been created")
 	errTooLarge = errors.New("the controller's answer is too large")
@@ -56,14 +62,20 @@ var (
 // cannot leave the collection it belongs to.
 var segment = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
 
+// consoleID is the shape of a console's ID in the cloud.
+var consoleID = regexp.MustCompile(`^[A-Za-z0-9:_-]{1,256}$`)
+
 // Settings are the provider-wide settings of every client. They come from
 // the provider's command line, never from a Kubernetes object that a user
 // can write, because they decide where the provider sends its API keys.
 type Settings struct {
-	// ControllerURL is the address of the UniFi OS console, such as
-	// https://unifi.example.com. It must use https, or http on a loopback
-	// address for tests.
+	// ControllerURL is the address of a UniFi OS console, such as
+	// https://unifi.example.com. When it is empty, the client goes through
+	// the UniFi cloud to the one console that the API key's account owns.
 	ControllerURL string
+
+	// CloudURL replaces the address of the UniFi cloud, for tests.
+	CloudURL string
 
 	// HTTPClient sends every request. It must not follow redirects.
 	HTTPClient *http.Client
@@ -84,19 +96,30 @@ func NewHTTPClient() *http.Client {
 // CheckSettings reports whether the settings are usable, so that the provider
 // can refuse to start with a bad controller URL.
 func CheckSettings(s Settings) error {
-	_, err := s.base()
+	_, _, err := s.base()
 	return err
 }
 
-func (s Settings) base() (string, error) {
-	u, err := url.Parse(s.ControllerURL)
-	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || strings.Trim(u.Path, "/") != "" {
-		return "", errURL
+// base returns the address without a path, and whether it is the UniFi cloud.
+// Both must use https, or http on a loopback address for tests.
+func (s Settings) base() (string, bool, error) {
+	raw, cloud := s.ControllerURL, false
+	if raw == "" {
+		raw, cloud = cmp.Or(s.CloudURL, CloudURL), true
+	}
+	u, err := url.Parse(raw)
+	if err != nil || !bare(u) {
+		return "", false, errURL
 	}
 	if u.Scheme != "https" && (u.Scheme != "http" || !loopback(u.Hostname())) {
-		return "", errHTTPS
+		return "", false, errHTTPS
 	}
-	return u.Scheme + "://" + u.Host + networkPath, nil
+	return u.Scheme + "://" + u.Host, cloud, nil
+}
+
+// bare reports whether a URL holds only a scheme and a host.
+func bare(u *url.URL) bool {
+	return u.Host != "" && u.User == nil && u.RawQuery == "" && u.Fragment == "" && strings.Trim(u.Path, "/") == ""
 }
 
 func loopback(host string) bool {
@@ -107,12 +130,17 @@ func loopback(host string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
-// A Client calls the API of one site with one API key.
+// A Client calls the API of one site with one API key. It is made for one
+// reconcile and is not safe for concurrent use.
 type Client struct {
 	http *http.Client
-	base string
-	site string
-	key  string
+	// base is the address, and cloud is whether it is the UniFi cloud.
+	base  string
+	cloud bool
+	// network is where the Network API is, once a request needed it.
+	network string
+	site    string
+	key     string
 }
 
 // New returns a client for a site that authenticates with key.
@@ -129,14 +157,14 @@ func New(s Settings, site, key string) (*Client, error) {
 	if !segment.MatchString(site) {
 		return nil, errSite
 	}
-	base, err := s.base()
+	base, cloud, err := s.base()
 	if err != nil {
 		return nil, err
 	}
 	if s.HTTPClient == nil {
 		s.HTTPClient = NewHTTPClient()
 	}
-	return &Client{http: s.HTTPClient, base: base, site: site, key: key}, nil
+	return &Client{http: s.HTTPClient, base: base, cloud: cloud, site: site, key: key}, nil
 }
 
 // A Collection is one kind of object of a site.
@@ -281,25 +309,61 @@ func (l Collection) objects(body []byte) ([]Object, error) {
 	return out, nil
 }
 
-// do sends one request and returns the body of a successful answer. Its
-// errors never hold the URL, a header or a body: a network's holds VPN keys.
-func (c *Client) do(ctx context.Context, method, path string, in any) ([]byte, error) {
-	var body io.Reader
-	if in != nil {
-		b, err := json.Marshal(in)
-		if err != nil {
-			return nil, errors.New("cannot encode the request")
-		}
-		body = bytes.NewReader(b)
+// networkURL returns where the Network API is. In the cloud it finds the
+// console first, which must be the only one that the account owns: writing to
+// a guessed one could change another network.
+func (c *Client) networkURL(ctx context.Context) (string, error) {
+	if c.network != "" {
+		return c.network, nil
 	}
-	req, err := http.NewRequestWithContext(ctx, method, c.base+path, body)
+	if !c.cloud {
+		c.network = c.base + networkPath
+		return c.network, nil
+	}
+	body, err := c.send(ctx, http.MethodGet, c.base+"/v1/hosts", nil)
 	if err != nil {
-		return nil, errors.New("cannot build the request")
+		return "", fmt.Errorf("cannot find the console in the UniFi cloud: %w", err)
 	}
-	req.Header.Set(apiKeyHeader, c.key)
-	req.Header.Set("Accept", "application/json")
-	if in != nil {
-		req.Header.Set("Content-Type", "application/json")
+	var hosts struct {
+		Data []struct {
+			ID    string `json:"id"`
+			Owner bool   `json:"owner"`
+		} `json:"data"`
+	}
+	if json.Unmarshal(body, &hosts) != nil || hosts.Data == nil {
+		return "", errAnswer
+	}
+	var owned []string
+	for _, h := range hosts.Data {
+		if h.Owner {
+			owned = append(owned, h.ID)
+		}
+	}
+	if len(owned) != 1 {
+		return "", errConsole
+	}
+	if !consoleID.MatchString(owned[0]) {
+		return "", errAnswer
+	}
+	c.network = c.base + "/v1/connector/consoles/" + owned[0] + networkPath
+	return c.network, nil
+}
+
+// do sends one request to the Network API.
+func (c *Client) do(ctx context.Context, method, path string, in any) ([]byte, error) {
+	network, err := c.networkURL(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return c.send(ctx, method, network+path, in)
+}
+
+// send sends one request and returns the body of a successful answer. Its
+// errors never hold the URL, a header or a body: a network's holds VPN keys.
+func (c *Client) send(ctx context.Context, method, address string, in any) ([]byte, error) {
+	req, err := c.request(ctx, method, address, in)
+	if err != nil {
+		return nil, err
 	}
 	res, err := c.http.Do(req)
 	if err != nil {
@@ -325,4 +389,26 @@ func (c *Client) do(ctx context.Context, method, path string, in any) ([]byte, e
 		return nil, &APIError{StatusCode: res.StatusCode, Code: code}
 	}
 	return b, nil
+}
+
+// request builds one request.
+func (c *Client) request(ctx context.Context, method, address string, in any) (*http.Request, error) {
+	var body io.Reader
+	if in != nil {
+		b, err := json.Marshal(in)
+		if err != nil {
+			return nil, errors.New("cannot encode the request")
+		}
+		body = bytes.NewReader(b)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, address, body)
+	if err != nil {
+		return nil, errors.New("cannot build the request")
+	}
+	req.Header.Set(apiKeyHeader, c.key)
+	req.Header.Set("Accept", "application/json")
+	if in != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	return req, nil
 }
