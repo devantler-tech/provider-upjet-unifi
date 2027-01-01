@@ -86,6 +86,9 @@ vulnerability privately through
 [Report a vulnerability](https://github.com/devantler-tech/provider-upjet-unifi/security/advisories/new)
 instead.
 
+[Devantler Tech](https://devantler.tech/) maintains this provider and offers
+[fixed-price systems integration](https://devantler.tech/integrations/) for businesses.
+
 ## License
 
 The provider code is Apache-2.0 (see [`LICENSE`](LICENSE)). The upstream
