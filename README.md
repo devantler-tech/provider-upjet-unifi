@@ -26,7 +26,30 @@ credentials and create a resource.
 
 The example pins one released version of the package
 `ghcr.io/devantler-tech/provider-upjet-unifi`. Newer versions are listed under
-[Releases](https://github.com/devantler-tech/provider-upjet-unifi/releases).
+[Releases](https://github.com/devantler-tech/provider-upjet-unifi/releases). You can
+[verify the package](#verify-the-package-before-installing) before applying the file.
+
+### Verify the package before installing
+
+Download the install file and use [Cosign](https://docs.sigstore.dev/cosign/system_config/installation/)
+3 to check the package against the GitHub workflow that signed its release:
+
+```sh
+curl -fsSLo install.yaml https://raw.githubusercontent.com/devantler-tech/provider-upjet-unifi/main/examples/install.yaml
+package=$(awk '
+  $1 == "package:" &&
+  $2 ~ "^ghcr[.]io/devantler-tech/provider-upjet-unifi:v[0-9]+[.][0-9]+[.][0-9]+$" {print $2}
+' install.yaml)
+version=${package##*:}
+test -n "$version" && cosign verify \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  --certificate-identity "https://github.com/devantler-tech/provider-upjet-unifi/.github/workflows/publish-provider-package.yml@refs/tags/$version" \
+  "$package"
+```
+
+After verification succeeds, take `docker-manifest-digest` from Cosign's output. Replace `:<version>`
+at the end of `spec.package` in `install.yaml` with `@<digest>`, then run
+`kubectl apply -f install.yaml`. This installs the exact package you verified.
 
 ## Configure
 
