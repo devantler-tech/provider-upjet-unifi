@@ -1,0 +1,83 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: unifi-test-controller
+  namespace: crossplane-system
+data:
+  # The upstream provider's acceptance tests use this built-in simulation mode
+  # to seed a local account and the default site without an external controller.
+  demo-mode: |
+    #!/bin/sh
+    set -eu
+    properties=/usr/lib/unifi/data/system.properties
+    if ! grep -Fxq 'is_simulation=true' "$properties" 2>/dev/null; then
+      printf '\nis_simulation=true\n' >> "$properties"
+    fi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: unifi-test-controller
+  namespace: crossplane-system
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: unifi-test-controller
+  template:
+    metadata:
+      labels:
+        app: unifi-test-controller
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 999
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: unifi
+          image: docker.io/jacobalberty/unifi:v10.0.162@sha256:896c0ab82d33300694dae82982fd7094497afcbea0be92cadc1e94bfead731d3
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          env:
+            - name: PKGURL
+              value: ""
+            - name: UNIFI_STDOUT
+              value: "true"
+          ports:
+            - name: https
+              containerPort: 8443
+          readinessProbe:
+            httpGet:
+              path: /manage/account/login
+              port: https
+              scheme: HTTPS
+            periodSeconds: 5
+          volumeMounts:
+            - name: demo-mode
+              mountPath: /unifi/init.d/demo-mode
+              subPath: demo-mode
+              readOnly: true
+      volumes:
+        - name: demo-mode
+          configMap:
+            name: unifi-test-controller
+            defaultMode: 0555
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: unifi-test-controller
+  namespace: crossplane-system
+spec:
+  type: ClusterIP
+  selector:
+    app: unifi-test-controller
+  ports:
+    - name: https
+      port: 8443
+      targetPort: https
