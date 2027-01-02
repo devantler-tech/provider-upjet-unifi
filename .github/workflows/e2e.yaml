@@ -171,9 +171,7 @@ jobs:
 
       - name: Run Uptest
         env:
-          # No controller credential reaches the code under test. cluster/test/setup.sh reads the
-          # variable, so it is set, and empty.
-          UPTEST_CLOUD_CREDENTIALS: ""
+          # The setup script provisions its own controller inside the test cluster.
           UPTEST_EXAMPLE_LIST: ${{ steps.examples.outputs.list }}
           UPTEST_TEST_DIR: ./_output/controlplane-dump
           UPTEST_UPDATE_PARAMETER: ""

@@ -70,12 +70,28 @@ Example manifests are checked against the generated resource types by
 [`hack/validate-examples.sh`](hack/validate-examples.sh). It needs `kubectl` and a **disposable**
 cluster, never one you care about, and no UniFi controller.
 
-A maintainer can run the end-to-end test of some examples on a pull request by submitting a review
-whose body has a line such as `/test-examples="examples/cluster/network"`. Only reviewers with
-write access start a run, the paths must be under `examples/`, and the run tests the exact commit
-the review was submitted on. It runs with read-only access and no secrets: it builds the provider,
-installs it in a throwaway cluster and applies the examples, but it has no controller to reach, so
-the examples do not become ready.
+## Test the network example
+
+Run the end-to-end test locally with Docker and the repository's build prerequisites.
+
+```sh
+make e2e UPTEST_EXAMPLE_LIST=examples/cluster/network/network.yaml
+```
+
+A maintainer can also run the test on a pull request by submitting a review containing this line.
+
+```text
+/test-examples="examples/cluster/network"
+```
+
+Only reviewers with write access can start a run. The paths must be under `examples/`, and the run
+tests the exact commit the review was submitted on. The workflow uses read-only repository access.
+
+The test installs the provider and a simulation-mode UniFi controller in a disposable cluster. It
+uses the controller's built-in test account and requires no repository secrets or external
+controller credentials. It applies the `Network` example, waits for `Ready` and `Synced`, and
+deletes the example. AP radio configuration and device and switch-port settings require physical
+hardware and are outside this test.
 
 ## Keep development and operations separate
 

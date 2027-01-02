@@ -1,0 +1,148 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: unifi-test-controller
+  namespace: crossplane-system
+data:
+  # The upstream provider's acceptance tests use this built-in simulation mode
+  # to seed a local account and the default site without an external controller.
+  demo-mode: |
+    #!/bin/sh
+    set -eu
+    properties=/unifi/data/system.properties
+    if ! grep -Fxq 'is_simulation=true' "$properties" 2>/dev/null; then
+      printf '\nis_simulation=true\n' >> "$properties"
+    fi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: unifi-test-controller
+  namespace: crossplane-system
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: unifi-test-controller
+  template:
+    metadata:
+      labels:
+        app: unifi-test-controller
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: unifi
+          image: docker.io/jacobalberty/unifi:v10.0.162@sha256:896c0ab82d33300694dae82982fd7094497afcbea0be92cadc1e94bfead731d3
+          command: ["/bin/sh", "-ec"]
+          args:
+            - |
+              # The bundled entrypoint runs init hooks before creating these directories.
+              mkdir -p /unifi/data /unifi/log /unifi/run
+              exec /usr/local/bin/docker-entrypoint.sh unifi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          env:
+            - name: PKGURL
+              value: ""
+            - name: RUNAS_UID0
+              value: "false"
+            - name: UNIFI_STDOUT
+              value: "true"
+            - name: HOME
+              value: /tmp
+          ports:
+            - name: https
+              containerPort: 8443
+          resources:
+            requests:
+              cpu: 500m
+              memory: 1Gi
+            limits:
+              cpu: "2"
+              memory: 3Gi
+          startupProbe:
+            httpGet:
+              path: /manage/account/login
+              port: https
+              scheme: HTTPS
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 60
+          readinessProbe:
+            httpGet:
+              path: /manage/account/login
+              port: https
+              scheme: HTTPS
+            periodSeconds: 5
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet:
+              path: /manage/account/login
+              port: https
+              scheme: HTTPS
+            periodSeconds: 15
+            timeoutSeconds: 3
+          volumeMounts:
+            - name: controller-data
+              mountPath: /unifi
+            # The image declares /unifi/run as a separate volume.
+            - name: controller-run
+              mountPath: /unifi/run
+            - name: demo-mode
+              mountPath: /unifi/init.d
+              readOnly: true
+            - name: controller-tmp
+              mountPath: /tmp
+      volumes:
+        - name: controller-data
+          emptyDir: {}
+        - name: controller-run
+          emptyDir: {}
+        - name: demo-mode
+          configMap:
+            name: unifi-test-controller
+            defaultMode: 0555
+        - name: controller-tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: unifi-test-controller
+  namespace: crossplane-system
+spec:
+  type: ClusterIP
+  selector:
+    app: unifi-test-controller
+  ports:
+    - name: https
+      port: 8443
+      targetPort: https
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: unifi-test-controller
+  namespace: crossplane-system
+spec:
+  podSelector:
+    matchLabels:
+      app: unifi-test-controller
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector: {}
+      ports:
+        - protocol: TCP
+          port: 8443
