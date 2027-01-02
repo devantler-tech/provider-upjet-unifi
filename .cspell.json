@@ -141,6 +141,7 @@
     "recvcheck",
     "resourcelock",
     "rowserrcheck",
+    "RUNAS",
     "scopelint",
     "settingv",
     "sigstore",
