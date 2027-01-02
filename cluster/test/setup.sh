@@ -16,7 +16,7 @@ echo "Starting the disposable UniFi controller..."
 echo "Creating the test controller credential secret..."
 # Use the built-in simulation account from the upstream v0.59.0 acceptance tests.
 "$KUBECTL" -n crossplane-system create secret generic provider-secret \
-  --from-file=credentials=/dev/stdin --dry-run=client -o yaml <<'JSON' | "$KUBECTL" apply -f -
+	--from-file=credentials=/dev/stdin --dry-run=client -o yaml <<'JSON' | "$KUBECTL" apply -f -
 {
   "api_url": "https://unifi-test-controller.crossplane-system.svc:8443",
   "username": "admin",
